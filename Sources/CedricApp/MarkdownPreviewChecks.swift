@@ -1339,6 +1339,8 @@ extension DevChecks {
                 MarkdownPDFExport.run(markdown: md, folder: dir, title: "headings", to: u) { error in
                     let pdf = PDFDocument(url: u)
                     let ends = (0..<(pdf?.pageCount ?? 0)).map { pdf?.page(at: $0)?.string?.split(whereSeparator: \.isNewline).last.map(String.init) ?? "" }
+                    let starts = (0..<(pdf?.pageCount ?? 0)).map { pdf?.page(at: $0)?.string?.split(whereSeparator: \.isNewline).first.map(String.init) ?? "" }
+                    print("check: note: pages start \(starts.prefix(12).map { String($0.prefix(14)) }) end \(ends.prefix(12).map { String($0.suffix(24)) }) of \(ends.count)")
                     expect(error == nil && ends.count > 4 && !ends.contains { $0.hasPrefix("Section") }, "no page of an exported PDF ends with a heading",
                            "\(ends.map { String($0.prefix(14)) })")
                     next()
