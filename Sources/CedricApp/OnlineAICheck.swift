@@ -67,6 +67,7 @@ extension DevChecks {
                 expect(s.enabled && s.backend == .online && !s.automaticChecks, "Allow turns it on, never automatic")
                 expect(!OwlHub.shared.ai.isActive, "no hints from it")
                 expect(ai.statusLabel.stringValue.contains("127.0.0.1"), "the status says it wasn't reached", ai.statusLabel.stringValue)
+                expect(ai.lastAnnouncement == ai.statusLabel.stringValue, "VoiceOver hears it", ai.lastAnnouncement ?? "nil")
             },
             { next in snapshot("onlineai-settings.png", window: window)(next) },
             sync {

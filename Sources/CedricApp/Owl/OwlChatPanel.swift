@@ -1054,16 +1054,20 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             // otherwise has no tools.
             let picture = OwlPicture.isPicture(fileName: snap.fileName)
                 ? SVGPictureSource(text: snap.text) : nil
-            func context(for scope: OwlChatScope) -> OwlChatContext? {
-                OwlChatRequest.documentContext(snap, scope: scope, engineBudget: engine.contextBudget,
+            // The chip can still say Selection after the user has clicked away: that ends in the error below
+            // (the chip stays, the user chooses again), never in a silent switch to the whole document.
+            let usedScope = scope
+            // Read now: a new check could finish while the document is read.
+            let scanFindings = action == .scriptSafety ? self.lastScan : nil
+            // Each pass reads the whole document, so not on the main thread (fable-08).
+            let built = await OwlAskPrep.offMain {
+                OwlChatRequest.documentContext(snap, scope: usedScope, engineBudget: engine.contextBudget,
                                                history: history, question: question, action: action,
                                                tools: tools, server: engine.usesServer, prose: prose,
                                                imageSource: picture, scan: scan, inline: inline)
             }
-            // The chip can still say Selection after the user has clicked away: that ends in the error below
-            // (the chip stays, the user chooses again), never in a silent switch to the whole document.
-            let usedScope = scope
-            guard let ctx = context(for: usedScope) else {
+            guard self.lifecycle.isCurrent(ticket) else { return }
+            guard let ctx = built else {
                 self.finish(ticket, nil, error: String(localized: "The selected text is no longer available."))
                 return
             }
@@ -1076,7 +1080,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 let budgetRequest = OwlChatRequest(question: question, action: action, context: ctx, snapshot: snap,
                                                    history: history, useTools: tools, prose: prose, scan: scan,
                                                    scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, imageSource: picture)
-                let additions = budgetRequest.contextAdditions(engineBudget: engine.contextBudget)
+                let additions = await OwlAskPrep.offMain { budgetRequest.contextAdditions(engineBudget: engine.contextBudget) }
+                guard self.lifecycle.isCurrent(ticket) else { return }
                 let promptTools = !OwlTools.specs(budgetRequest.tools).isEmpty
                 let system = OwlPrompts.chatSystem(toolsOn: promptTools, server: engine.usesServer,
                                                    digest: additions.digest != nil, checks: additions.checks != nil,
@@ -1107,10 +1112,12 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                                      scanHasHigh: scanHasHigh, scanTruncated: scanTruncated, imageSource: picture,
                                      inlineSelection: inline ? inlineClip?.text : nil,
                                      inlineSelectionNote: inlineClip?.note, subject: subject)
-            if action == .scriptSafety { req.scanFindings = self.lastScan }
+            req.scanFindings = scanFindings
             req.askGate = Self.askGate(startedWith: made.started)
-            if let plan = OwlChunkedReviewRunner.plan(req, engine: engine) {
-                guard self.lifecycle.isCurrent(ticket), !Task.isCancelled else { return }
+            let asked = req
+            let planned = await OwlAskPrep.offMain { OwlChunkedReviewRunner.plan(asked, engine: engine) }
+            guard self.lifecycle.isCurrent(ticket), !Task.isCancelled else { return }
+            if let plan = planned {
                 self.chunkedReviewRunning = true
                 self.footerBeforeReview = self.footer.stringValue
                 if let index = self.scopes.firstIndex(of: usedScope) {
@@ -1159,7 +1166,10 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
                 self.finish(ticket, shown.outcome, error: nil, stopped: shown.stopped, failed: shown.error != nil)
                 return
             }
-            if OwlChunkedReviewRunner.eligible(req) { req = OwlChunkedReviewRunner.wholeRequest(req) }
+            if OwlChunkedReviewRunner.eligible(req) {
+                req = await OwlAskPrep.offMain { OwlChunkedReviewRunner.wholeRequest(asked) }
+                guard self.lifecycle.isCurrent(ticket) else { return }
+            }
             if let index = self.scopes.firstIndex(of: usedScope) { self.scopePopup.item(at: index)?.title = req.context.label }
             self.forcedVerdict = req.forcedVerdict
             // Any answer about a script: clamped before it shows (ScriptVerdictStream).

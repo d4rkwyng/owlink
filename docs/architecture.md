@@ -1847,8 +1847,8 @@ implements the shared `OwlHintProvider` contract from `CedricCore/Owl`.
   `parseEndpoint` take `fe80::1%en0` (an endpoint typed with `%en0` is
   stored as `%25en0`); a link-local answer without a zone isn't pinned.
   Redirects are followed only to the same host and
-  port, and a response over 2 MB is dropped. An online service is a separate
-  path (`Sources/CedricAI/Online`): `Backend.online` makes no hint provider,
+  port, and a response over 2 MB is dropped. An online service (off by
+  default, not recommended) is a separate path (`Sources/CedricAI/Online`): `Backend.online` makes no hint provider,
   is never automatic, and `OnlineClient` posts only inside an `OnlineAsk`
   (set around a question in Ask Cedric), over https, to a service the person
   allowed (`OnlineAccess`), with redirects refused and the key read from the

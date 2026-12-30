@@ -33,6 +33,18 @@ public enum ModelDownloadState: Sendable, Equatable {
     case installed
     case failed(ModelDownloadError)
 
+    /// A download that was running or being checked in `before` has now finished or failed.
+    public func ends(_ before: ModelDownloadState) -> Bool {
+        switch before {
+        case .downloading, .verifying: break
+        default: return false
+        }
+        switch self {
+        case .installed, .failed: return true
+        default: return false
+        }
+    }
+
     public var fraction: Double? {
         switch self {
         case .downloading(let r, let t), .paused(let r, let t): return t > 0 ? Double(r) / Double(t) : nil

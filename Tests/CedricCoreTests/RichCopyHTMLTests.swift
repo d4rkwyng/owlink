@@ -22,7 +22,7 @@ import Testing
         tagPattern.matches(in: html, range: NSRange(html.startIndex..., in: html)).map { String(html[Range($0.range, in: html)!]) }
     }
 
-    /// The page wrapper, then only allowlisted tags with no attributes, `<a href="http(s)/mailto">`
+    /// The page wrapper, then only allowlisted tags with no attributes, `<a href="http(s)/mailto">`, `<font color="#rrggbb">`
     /// and `<img src="data:image|file:///">`.
     static func structureProblems(_ html: String) -> [String] {
         var bad: [String] = []
@@ -31,6 +31,7 @@ import Testing
             if wrapper.contains(t) { continue }
             let name = t.dropFirst().dropLast().drop(while: { $0 == "/" })
             if plainTags.contains(String(name)) { continue }
+            if t.wholeMatch(of: #/<font color="#[0-9a-f]{6}">/#) != nil || t == "</font>" { continue }
             if t.wholeMatch(of: #/<a href="(https?://|mailto:)[^"<> ]*">/#.ignoresCase()) != nil || t == "</a>" || t == "<a>" { continue }
             if t.wholeMatch(of: #/<img src="(data:image\/[a-z0-9]+;base64,[A-Za-z0-9+\/=]*|file:\/\/\/[^"<> ]*)">/#.ignoresCase()) != nil { continue }
             bad.append(t)
@@ -105,6 +106,32 @@ import Testing
         #expect(out.contains("<img src=\"\(localURL)\">"), "local relative image: \(out)")
         #expect(out.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\">"), "data image: \(out)")
         #expect(out.contains("quoted") && out.contains("nested") && out.contains("Title"))
+    }
+
+    /// richcopy-color-01: code keeps the light theme's colors, from a table of our own and nothing the note says.
+    @Test func codeKeepsItsColors() {
+        let out = RichCopyHTML.make(markdown: "```swift\nlet x = \"a < b\" // note\n```\n\n```\nlet y = 1\n```\n", vault: nil)
+        func color(_ k: TokenKind) -> String { String(format: "#%06x", EditorPalettes.light.color(for: k)) }
+        #expect(out.contains("<font color=\"\(color(.keyword))\">let</font> x"), "\(out)")
+        #expect(out.contains("<font color=\"\(color(.string))\">\"a &lt; b\"</font>") || out.contains("<font color=\"\(color(.string))\">&quot;a &lt; b&quot;</font>"), "\(out)")
+        #expect(out.contains("<font color=\"\(color(.comment))\">// note</font>"), "\(out)")
+        #expect(out.contains("<pre><code>let y = 1"), "a block without a language stays plain: \(out)")
+        #expect(Self.structureProblems(out).isEmpty && !out.contains("span") && !out.contains("tk-"))
+        let opened = Self.tags(out).filter { $0.hasPrefix("<font") }.count
+        #expect(opened > 2 && opened == Self.tags(out).filter { $0 == "</font>" }.count)
+    }
+
+    @Test func onlyOurOwnColorsInCodeAreKept() {
+        func out(_ html: String) -> String { RichCopyHTML.sanitize(html) }
+        for raw in [#"<span class="tk-keyword">x</span>"#, #"<pre><span class="tk-nope">x</span></pre>"#, #"<pre><span class="tk-keyword evil">x</span></pre>"#,
+                    #"<pre><span class="tk-plain">x</span></pre>"#, #"<pre><span style="color:red;background:url(http://evil.test)">x</span></pre>"#,
+                    #"<pre><font color="red">x</font></pre>"#, #"<pre>x</span></pre>"#] {
+            #expect(!out(raw).contains("font") && !out(raw).contains("span") && !out(raw).contains("evil"), "\(raw) -> \(out(raw))")
+        }
+        // A span left open ends with its block; one inside another closes the right one.
+        #expect(out(#"<pre><span class="tk-keyword">x</pre>y</span>"#).contains("x</font></pre>y<"))
+        let nested = out(#"<pre><span class="tk-keyword">a<span>b</span>c</span>d</pre>"#)
+        #expect(nested.contains(">abc</font>d</pre>"), "\(nested)")
     }
 
     @Test func linksKeepOnlyWebAndMailHrefs() {
@@ -216,6 +243,25 @@ import Testing
         for p in ["/Users/a/x.png", "/Library/x.png", "/private/var/folders/x.png", "/Applications/A.app/x.png"] { #expect(RichCopyHTML.isLocalPath(p), "local: \(p)") }
         for p in ["/Volumes/x.png", "/Volumes", "/net/x", "/Network/x", "/System/Volumes/Data/x", "/home/x", "/etc/passwd", "relative.png",
                   "//Users/x.png", "/Users/../Volumes/x.png", "/Users/a\\b.png", "/private/var/automount/x"] { #expect(!RichCopyHTML.isLocalPath(p), "not local: \(p)") }
+    }
+
+    /// richcopy-fidelity-01: what a browser shows, and nothing it hides.
+    @Test func textFieldsTemplatesAltTextAndPaddedReferencesReadAsInABrowser() {
+        func body(_ s: String) -> String { String(RichCopyHTML.sanitize(s).dropFirst(62).dropLast(14)) }
+        #expect(body("x") == "x")
+        // A text field's markup is its text; references in it are still read.
+        #expect(body("a <textarea rows=2><b>one</b> &amp; <!-- two --></textarea> b") == "a &lt;b&gt;one&lt;/b&gt; &amp; &lt;!-- two --&gt; b")
+        #expect(body("a <textarea><b>never closed") == "a &lt;b&gt;never closed")
+        // A template inside a template, and one named in a comment, hide all of the outer one.
+        #expect(body("a <template>x<template class=q>y</template>z</template> b") == "a  b")
+        #expect(body("a <template>x<!-- </template> -->z</template> b") == "a  b")
+        #expect(body("a <template>x<templates>y</template> b") == "a  b")
+        // Alt text is decoded once: these are the characters `&lt;`.
+        #expect(body("<img src=\"https://e.x/a.png\" alt=\"use &amp;lt; here & 1 < 2\">") == "use &amp;lt; here &amp; 1 &lt; 2")
+        // Leading zeros are allowed in a numeric reference, in text and in an attribute.
+        #expect(body("&#000000065;&#x00000000042;") == "&#000000065;&#x00000000042;")
+        #expect(body("<a href=\"https://e.x/&#000000065;&#x00000000042;\">z</a>") == "<a href=\"https://e.x/AB\">z</a>")
+        #expect(body("&#123456789;") == "&amp;#123456789;")
     }
 
     @Test func largeInputIsLinear() {

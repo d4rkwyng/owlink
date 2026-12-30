@@ -14,6 +14,14 @@ Merged since the last release; ships in the next update.
 - **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed like other audio. On a Mac this needs macOS 15.4 or later.
 - **File details:** Beside an audio file you see its title, artist and album, codec, sample rate, channels and bit rate. Videos, images and 3D models have details too: codecs and frame rate, the camera and its settings, or the size and triangles. **View › Hide File Details** hides them. On iPad it is in the ••• menu.
 
+### Fixed
+- **VoiceOver (Mac):** Cedric AI Settings says the result of Test Connection, and when a model's download finishes or fails.
+- **Cedric AI Settings (Mac):** Changing the engine goes back to the automatic model. Before, the old engine's model could stay chosen, and the new one couldn't find it.
+- **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.
+- **Copy as Rich Text:** Code blocks keep their colors again. HTML inside a text field stays text, a template inside another stays hidden, and a missing picture's words keep a written-out `&lt;`.
+- **Cedric's status line:** A file too large for automatic checks no longer says they are waiting for you to allow the server.
+- **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
+
 ## [0.7.9] - 2026-12-29
 
 ### Added
