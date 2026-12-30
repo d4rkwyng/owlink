@@ -153,14 +153,15 @@ enum DocumentCopies {
 
     static func isOpen(_ path: String) -> Bool { registry.contains(path: path) }
 
-    /// The session of a window that is still there.
+    /// The session of a window that is still there. One on screen counts even if `openSessions` lacks it: at some
+    /// launches iOS 26.0 lists none.
     static func session(_ window: String) -> UISceneSession? {
         live(window, listed: Array(UIApplication.shared.openSessions), connected: UIApplication.shared.connectedScenes.map(\.session),
              id: \.persistentIdentifier)
     }
 
     static func live<S>(_ window: String, listed: [S], connected: [S], id: (S) -> String) -> S? {
-        listed.first { id($0) == window }
+        listed.first { id($0) == window } ?? connected.first { id($0) == window }
     }
 
     /// The live window that has `url` open, if another one does. A window
