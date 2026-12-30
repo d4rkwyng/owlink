@@ -88,6 +88,9 @@ extension DevChecks {
                 expect(t?.statusBar.position.stringValue.hasPrefix("STL model · 20 × 30 × 25 · 6 triangles") == true, "status: size and triangles",
                        t?.statusBar.position.stringValue ?? "-")
                 expect(app.currentTab == nil && app.currentViewerTab === t, "it is a viewer tab")
+                expect(t?.details.panel.rows.prefix(3).map(\.value) == ["STL (text)", "20 × 30 × 25", "6"] && t?.details.panel.isHidden == false, "its details are at its left",
+                       "\(t?.details.panel.rows.map(\.value) ?? [])")
+                t?.window?.contentView?.layoutSubtreeIfNeeded()
                 t?.window?.displayIfNeeded()
                 let f = t?.modelView.frames ?? 0
                 t?.window?.displayIfNeeded()

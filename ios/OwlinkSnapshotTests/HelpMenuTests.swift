@@ -25,7 +25,7 @@ final class HelpMenuTests: XCTestCase {
         MenuBar.resetRebuildForTesting()
     }
 
-    private static let helpTitles = ["Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…"]
+    private static let helpTitles = ["Owlink Help", "Keyboard Shortcuts", "Owlink on GitHub", "Report an Issue…", "Privacy Policy"]
 
     private func editor(iPhone: Bool) -> EditorViewController {
         WindowSupport.overrideForTests = (multipleScenes: !iPhone, isPhone: iPhone)
@@ -180,7 +180,7 @@ final class HelpMenuTests: XCTestCase {
 
     // MARK: The menu bar's Help
 
-    /// The Mac's four, in its order, in the system's Help menu; Owlink Help
+    /// The Mac's five, in its order, in the system's Help menu; Owlink Help
     /// on ⌘? (ahead of the system); the links by name to AboutInfo's URLs.
     func testMenuBarHelpHasTheMacItemsAndSharedURLs() throws {
         for hasAppSettings in [true, false] {
@@ -194,15 +194,16 @@ final class HelpMenuTests: XCTestCase {
             XCTAssertEqual(manual.modifierFlags, .command)
             XCTAssertTrue(manual.wantsPriorityOverSystemBehavior)
             XCTAssertEqual(items.map(\.action), [#selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.showKeyboardShortcuts(_:)),
-                                                 #selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.openHelpLink(_:))])
-            XCTAssertEqual(items.map { HelpMenu.link(from: $0)?.url }, [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue])
+                                                 #selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.openHelpLink(_:)),
+                                                 #selector(HelpCommands.openHelpLink(_:))])
+            XCTAssertEqual(items.map { HelpMenu.link(from: $0)?.url }, [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue, AboutInfo.privacyPolicy])
             // Nowhere else in the menu bar.
             let elsewhere = all.filter { $0.place != .startOf(.help) }.flatMap { commands($0.menu) }
             XCTAssertEqual(elsewhere.filter { Self.helpTitles.contains($0.title) }.map(\.title), [])
         }
     }
 
-    /// A system without a Help menu: Owlink's own, after Window, the same four.
+    /// A system without a Help menu: Owlink's own, after Window, the same five.
     func testMenuBarHelpWithoutTheSystemsHelpMenu() throws {
         let all = MenuBar.insertions(hasFind: true, hasSpelling: true, hasAppSettings: true, hasHelp: false)
         XCTAssertFalse(all.contains { $0.place == .startOf(.help) })
@@ -210,12 +211,12 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertEqual(help.menu.title, "Help")
         XCTAssertEqual(commands(help.menu).map(\.title), Self.helpTitles)
         XCTAssertEqual(commands(help.menu).map { HelpMenu.link(from: $0)?.url },
-                       [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue])
+                       [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue, AboutInfo.privacyPolicy])
     }
 
     /// Only Help's own pages: a command naming anything else opens nothing.
     func testLinkFromSender() {
-        XCTAssertEqual(HelpMenu.Link.allCases.map(\.url), [AboutInfo.help, AboutInfo.repository, AboutInfo.newIssue])
+        XCTAssertEqual(HelpMenu.Link.allCases.map(\.url), [AboutInfo.help, AboutInfo.repository, AboutInfo.newIssue, AboutInfo.privacyPolicy])
         XCTAssertEqual(HelpMenu.link(from: UICommand(title: "x", action: #selector(HelpCommands.openHelpLink(_:)), propertyList: "repository")), .repository)
         XCTAssertNil(HelpMenu.link(from: UICommand(title: "x", action: #selector(HelpCommands.openHelpLink(_:)), propertyList: "https://example.com")))
         XCTAssertNil(HelpMenu.link(from: UICommand(title: "x", action: #selector(HelpCommands.openHelpLink(_:)))))
@@ -224,7 +225,7 @@ final class HelpMenuTests: XCTestCase {
 
     // MARK: The ••• menu's Help (iPhone)
 
-    /// More › ends with Help › (the top rows unchanged), the same four, and
+    /// More › ends with Help › (the top rows unchanged), the same five, and
     /// its links open AboutInfo's URLs.
     func testMoreMenuEndsWithHelp() throws {
         for iPhone in [true, false] {
@@ -243,7 +244,7 @@ final class HelpMenuTests: XCTestCase {
             for item in items where item.title != "Keyboard Shortcuts" {
                 item.performWithSender(nil, target: nil)
             }
-            XCTAssertEqual(opened, [AboutInfo.help, AboutInfo.repository, AboutInfo.newIssue], "iPhone \(iPhone)")
+            XCTAssertEqual(opened, [AboutInfo.help, AboutInfo.repository, AboutInfo.newIssue, AboutInfo.privacyPolicy], "iPhone \(iPhone)")
         }
     }
 
@@ -388,7 +389,7 @@ final class HelpMenuTests: XCTestCase {
     /// and "More Keyboard Shortcuts"): the system's Help menu has its own
     /// command on ⌘?, and the builder refuses an insertion whole when one
     /// of its key commands has the shortcut of one already in the menu.
-    /// Owlink's four are in the Help menu the build leaves all the same,
+    /// Owlink's five are in the Help menu the build leaves all the same,
     /// in the Mac's order, with Owlink Help the only command on ⌘?.
     func testHelpIsInASystemHelpMenuThatHasItsOwnCommandOnTheSameKey() throws {
         // The stand-in refuses what 27.2 refused: Owlink's Help group as
@@ -406,7 +407,8 @@ final class HelpMenuTests: XCTestCase {
         XCTAssertEqual(help.title, "Help")
         XCTAssertEqual(commands(help).map(\.title), Self.helpTitles)
         XCTAssertEqual(commands(help).map(\.action), [#selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.showKeyboardShortcuts(_:)),
-                                                      #selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.openHelpLink(_:))])
+                                                      #selector(HelpCommands.openHelpLink(_:)), #selector(HelpCommands.openHelpLink(_:)),
+                                                      #selector(HelpCommands.openHelpLink(_:))])
         XCTAssertFalse(builder.refused.contains { refused in commands(refused).contains { Self.helpTitles.contains($0.title) } },
                        "Owlink's Help group was refused")
         // Help is still the system's menu, last in the bar, and the list
@@ -580,7 +582,7 @@ final class HelpMenuTests: XCTestCase {
 
     /// Where Help ends up in the menu bar itself (not only the insertion's
     /// descriptor): in the system's Help; without one, a Help menu after
-    /// Window; with neither, last in the menu bar. The four commands every
+    /// Window; with neither, last in the menu bar. The five commands every
     /// time, once.
     func testHelpIsInTheBuiltMenuBarWhateverTheSystemHas() throws {
         for (window, help) in [(true, true), (true, false), (false, false), (false, true)] {
@@ -593,8 +595,8 @@ final class HelpMenuTests: XCTestCase {
             let menu = try XCTUnwrap(root.children.last as? UIMenu, where_)
             let items = commands(menu)
             XCTAssertEqual(items.map(\.title), Self.helpTitles, where_)
-            XCTAssertEqual(items.map { HelpMenu.link(from: $0)?.url }, [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue], where_)
-            XCTAssertEqual(commands(root).filter { Self.helpTitles.contains($0.title) }.count, 4, where_)
+            XCTAssertEqual(items.map { HelpMenu.link(from: $0)?.url }, [AboutInfo.help, nil, AboutInfo.repository, AboutInfo.newIssue, AboutInfo.privacyPolicy], where_)
+            XCTAssertEqual(commands(root).filter { Self.helpTitles.contains($0.title) }.count, 5, where_)
             XCTAssertEqual(menu.identifier == .help, help, where_)
             XCTAssertEqual(MenuBar.lastBuild.hasHelp, help, where_)
             XCTAssertEqual(MenuBar.lastBuild.hasWindow, window, where_)

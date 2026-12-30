@@ -355,6 +355,7 @@ func buildMainMenu() -> NSMenu {
         // PDF tabs only (PDFTab.swift).
         item(String(localized: "Zoom to Fit"), #selector(PDFTabController.zoomToFit(_:)), "9"),
         item(String(localized: "Show Page Thumbnails"), #selector(PDFTabController.togglePDFThumbnails(_:)), "b", [.command, .option]),
+        item(String(localized: "Hide File Details"), #selector(MediaTabController.toggleFileDetails(_:))),
         // The theme is in Settings only (0.2.1, settings-audit.md).
         .separator(),
         item(String(localized: "Enter Full Screen"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
@@ -396,6 +397,7 @@ func buildMainMenu() -> NSMenu {
         .separator(),
         item(String(localized: "Owlink on GitHub"), #selector(AppDelegate.showGitHub(_:))),
         item(String(localized: "Report an Issue…"), #selector(AppDelegate.reportIssue(_:))),
+        item(String(localized: "Privacy Policy"), #selector(AppDelegate.showPrivacyPolicy(_:))),
     ])
     main.addItem(help)
     NSApp.helpMenu = help.submenu

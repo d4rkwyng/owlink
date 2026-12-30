@@ -61,6 +61,9 @@ final class FileViewerTests: XCTestCase {
         return try write("photo.png", data)
     }
 
+    /// 2 seconds of a 64×48 H.264 test pattern.
+    private static let clipBase64 = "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"
+
     /// A second of silence: 8 kHz, 16-bit, mono.
     private func wav() throws -> URL {
         func le(_ n: Int, _ bytes: Int) -> [UInt8] { (0..<bytes).map { UInt8(truncatingIfNeeded: n >> (8 * $0)) } }
@@ -217,21 +220,176 @@ final class FileViewerTests: XCTestCase {
         XCTAssertEqual(after.1, before.1)
     }
 
-    func testATranscriptOpensInTheReadOnlyTextView() async throws {
-        FileViewerController.transcriberForTests = { _ in "To be, or not to be.\n" }
-        defer { FileViewerController.transcriberForTests = nil }
-        let viewer = show(try wav())
+    /// iPad has room beside Quick Look for the codec and sound format; iPhone doesn't.
+    func testASoundsDetailsAreBesideItOnIPad() async throws {
+        let viewer = show(try wav(), size: CGSize(width: 1180, height: 820))
+        viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+        for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        let details = try XCTUnwrap(viewer.fileDetails), quickLook = try XCTUnwrap(viewer.quickLook)
+        viewer.view.setNeedsLayout()
+        viewer.view.layoutIfNeeded()
+        XCTAssertEqual(details.rows.map(\.value), ["WAV", "Linear PCM", "8 kHz", "Mono", "16-bit", "128 kbps", "0:01", "16 KB"])
+        XCTAssertFalse(details.isHidden)
+        XCTAssertGreaterThanOrEqual(details.frame.minY, viewer.view.safeAreaInsets.top)
+        XCTAssertEqual(quickLook.view.frame.minX, details.frame.maxX, accuracy: 0.5)
+        XCTAssertEqual(quickLook.view.frame.maxX, viewer.view.bounds.maxX, accuracy: 0.5)
+        // Quick Look draws its player a moment after it appears.
+        try await Task.sleep(for: .seconds(2))
+        // The layer, not drawHierarchy: that is blank with Quick Look's player, which another process draws.
+        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { viewer.view.layer.render(in: $0.cgContext) }
+        let shot = XCTAttachment(image: image)
+        shot.name = "file-details-ipad"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        let phone = show(try wav(), size: CGSize(width: 390, height: 844))
+        for _ in 0..<100 where phone.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+        phone.view.layoutIfNeeded()
+        XCTAssertEqual(phone.fileDetails?.isHidden, true)
+        XCTAssertEqual(phone.quickLook?.view.frame, phone.view.bounds)
+    }
+
+    /// A movie, an image and a 3D model have theirs too, and the ••• menu hides them.
+    func testEveryPictureHasItsDetailsAndTheMenuHidesThem() async throws {
+        defer { UserDefaults.standard.removeObject(forKey: "showFileDetails") }
+        let movie = try write("clip.mp4", XCTUnwrap(Data(base64Encoded: Self.clipBase64)))
+        let stl = try write("one.stl", Data("solid a\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 10 0 0\nvertex 0 20 0\nendloop\nendfacet\nendsolid a\n".utf8))
+        let ogg = try write("song.ogg", XCTUnwrap(Data(base64Encoded: "T2dnUwACAAAAAAAAAACoxZAiAAAAAL/Y0GsBE09wdXNIZWFkAQE4AYC7AAAAAABPZ2dTAAAAAAAAAAAAAKjFkCIBAAAAuCxmYAFqT3B1c1RhZ3MGAAAAZmZtcGVnBAAAABQAAABlbmNvZGVyPUxhdmMgbGlib3B1cxIAAAB0aXRsZT1OaWdodCBGbGlnaHQPAAAAYXJ0aXN0PVNhbWFudGhhDwAAAGFsYnVtPU93bCBTb25nc09nZ1MABHg5AAAAAAAAqMWQIgIAAABW4qirEEU7NTM2NzU1NS0rKS0zKRl4ggG3bEck6gJGb/q2A4yBNNboXgHrG7Fe78l4GPIKsyFBzNGmn+GKm4ada4HqBJ7rQIorR1AoCdBGUwB0TbafesP0APl4oz/3rJiFA1wmClefivKNPWyFTMAT6kG2Yed3+3cUzFh1rzUSx/cLIQV4W+FGeLL14n2PtXj6aSnTy3iboxJRRQCs41GYKji0g6hW6TB0nhrGexW2HAoZKujtxJrXed12QHbrRqVe3fXoK6godLAFeJujEbQcv1IodRnasCQMLFEmQ2wP/wSPUIAsnB2KMauCHPrG51DMyfcD9Bzo4W1ogm/ieJujX3Wc/Ekzv3P65HmswkZtC+G5ijyGzXMs1tqRKZT9RJlcs2YbPyMvNwi9gmkitvelotULeJujF0vdtpSalnz9Lc4B2vhEFDOGTc49/+LsjDBa2g5mhNSexN9XyY7mmozwlURY12/8KZjEEnibo191nPxF716U6zPZRgK54xuxbBfTYzcppDxow6zfJhRpyylKReeJ2e4u6VNgSNelKdPLeJujElOqSE6SnKNRNGbhEXhgkT3zUNq3KZvUPJJNdaq1m0vpi1i62KKuD8DVXEJaMUYBzst4m6MSVs4f6gbO0YGHBhyVtYyIZudP5XdiEBrMRrELlkefrhYkoFLshmFfKvX1TOUTCf6hxEibo191nPxJDsbmQmhXAVPObvzlaTeCKwFDVt2rzJxCqzv5jw3IxQXtjdC91kibKtJTqkS4GycbBl8gf99khHWQpOxy3lsxiW92TOUq0DjRmP0R2+gddCJImysfdZz8SUoi6hHv1IWbgC07UaZ7fmvigXOQ0GuyYd/OZ5HzAn02hEibKtJTqkhOfAILa7ZKKdmd7M7vbpn0I9F0CH4mtPaxiSzYDcQV8AM3Zj7iEEibKx91nPxJSQVVKqKdVTs1oSswcBxLm5X5QwqpuofesNFEKoL7KhFOr1cOwkgZHk8vsEibKx91nPxJM7LPWroTQ0jSx0gN6RPfz5AZx3LTZnv85RDv9VA/JVuASAXTNfAR540b+idUa9XjcO7UjMVmo0G2IA==")))
+        XCTAssertEqual(ViewerPlan.plan(url: ogg).kind, .media)
+        for (url, first) in [(ogg, ["Night Flight", "Samantha", "Owl Songs", "Ogg", "Opus"]), (movie, ["MP4", "64 × 48", "H.264", "5 fps"]), (try png(), ["PNG"]), (stl, ["STL (text)", "10 × 20 × 0", "1"])] {
+            let name = url.lastPathComponent
+            let viewer = show(url, size: CGSize(width: 1180, height: 820))
+            viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+            for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
+            let details = try XCTUnwrap(viewer.fileDetails, name)
+            let content = try XCTUnwrap(viewer.quickLook?.view ?? viewer.modelViewer?.view, name)
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+            XCTAssertEqual(Array(details.rows.prefix(first.count).map(\.value)), first, name)
+            XCTAssertFalse(details.isHidden, name)
+            XCTAssertEqual(content.frame.minX, details.frame.maxX, accuracy: 0.5, name)
+            viewer.toggleFileDetails()
+            XCTAssertTrue(details.isHidden, name)
+            XCTAssertEqual(content.frame, viewer.view.bounds, name)
+            viewer.toggleFileDetails()
+            XCTAssertFalse(details.isHidden, name)
+            try await Task.sleep(for: .seconds(1))
+            let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { viewer.view.layer.render(in: $0.cgContext) }
+            let shot = XCTAttachment(image: image)
+            shot.name = "file-details-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
+    private static let words = Transcript(lines: [.init(start: 0, text: "To be, or not to be."), .init(start: 2, text: "That is the question.")])
+
+    /// On iPad it is under the file's details; saving, and leaving without, both settle it.
+    func testATranscriptIsBesideTheRecordingAndIsNeverLostSilently() async throws {
+        FileViewerController.transcriberForTests = { _ in Self.words }
+        defer { FileViewerController.transcriberForTests = nil; FileViewerController.transcriptPickerForTests = nil }
+        let url = try wav()
+        defer { TranscriptStore.remove(for: url) }
+        let viewer = show(url, size: CGSize(width: 1180, height: 820))
+        viewer.navigationController?.traitOverrides.horizontalSizeClass = .regular
+        for _ in 0..<100 where viewer.fileDetails == nil { try await Task.sleep(for: .milliseconds(50)) }
         viewer.transcribe()
-        for _ in 0..<100 where !(viewer.navigationController?.topViewController is ReadOnlyTextController) { try await Task.sleep(for: .milliseconds(50)) }
-        let text = try XCTUnwrap(viewer.navigationController?.topViewController as? ReadOnlyTextController)
-        text.loadViewIfNeeded()
-        XCTAssertEqual(text.textView.text, "To be, or not to be.\n")
+        for _ in 0..<100 where viewer.transcript == nil { try await Task.sleep(for: .milliseconds(50)) }
+        viewer.view.setNeedsLayout()
+        viewer.view.layoutIfNeeded()
+        let beside = try XCTUnwrap(viewer.transcriptView), details = try XCTUnwrap(viewer.fileDetails)
+        XCTAssertEqual(beside.textView.text, "0:00\nTo be, or not to be.\n0:02\nThat is the question.\n")
+        XCTAssertFalse(beside.isHidden)
+        XCTAssertEqual(beside.frame.minY, details.frame.maxY, accuracy: 0.5)
+        XCTAssertEqual(details.frame.height, details.fittingHeight(width: details.frame.width), accuracy: 0.5, "every row shows when there is room")
+        XCTAssertEqual(viewer.quickLook?.view.frame.minX ?? 0, beside.frame.maxX, accuracy: 0.5)
+        XCTAssertTrue(viewer.navigationController?.topViewController === viewer)
+        try await Task.sleep(for: .seconds(2))
+        let image = UIGraphicsImageRenderer(bounds: viewer.view.bounds).image { viewer.view.layer.render(in: $0.cgContext) }
+        let shot = XCTAttachment(image: image)
+        shot.name = "transcript-ipad"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        // Kept on disk: the app may end here, and opening the recording again brings it back.
+        XCTAssertEqual(show(url).transcript, Self.words)
+        // Done asks.
+        viewer.done()
+        let ask = try XCTUnwrap(viewer.navigationController?.presentedViewController as? UIAlertController ?? viewer.presentedViewController as? UIAlertController)
+        XCTAssertEqual(ask.actions.map(\.title), ["Save…", "Don’t Save", "Cancel"])
+        ask.dismiss(animated: false)
+        // Saved: the file has the words, and nothing is kept or asked any more.
+        var saved: String?
+        FileViewerController.transcriptPickerForTests = { saved = try? String(contentsOf: $0, encoding: .utf8); XCTAssertEqual($0.lastPathComponent, "silence (transcript).txt") }
+        viewer.saveTranscript()
+        XCTAssertEqual(saved, "To be, or not to be.\n\nThat is the question.\n")
+        XCTAssertNotNil(TranscriptStore.kept(for: url), "not until a place was picked")
+        viewer.documentPicker(UIDocumentPickerViewController(forExporting: [url], asCopy: true), didPickDocumentsAt: [url])
+        XCTAssertNil(TranscriptStore.kept(for: url))
+        XCTAssertEqual(viewer.transcript?.isUnsaved, false)
+    }
+
+    func testATranscriptHasItsOwnScreenOnIPhone() async throws {
+        FileViewerController.transcriberForTests = { _ in Transcript(lines: [.init(start: 0, text: "To be, or not to be.")]) }
+        defer { FileViewerController.transcriberForTests = nil }
+        let url = try wav()
+        defer { TranscriptStore.remove(for: url) }
+        let viewer = show(url, size: CGSize(width: 390, height: 844))
+        viewer.transcribe()
+        for _ in 0..<100 where !(viewer.navigationController?.topViewController is TranscriptScreen) { try await Task.sleep(for: .milliseconds(50)) }
+        let screen = try XCTUnwrap(viewer.navigationController?.topViewController as? TranscriptScreen)
+        XCTAssertEqual(screen.transcriptView.textView.text, "0:00\nTo be, or not to be.\n")
+        XCTAssertFalse(screen.transcriptView.noteLabel.isHidden)
         XCTAssertNil(viewer.recognitionStrip)
         XCTAssertNil(viewer.failure)
     }
 
+    /// Labels where the words are, a name that changes everywhere, and both kept on disk.
+    func testSpeakersAreNamedOnIPadAndIPhone() async throws {
+        FileViewerController.transcriberForTests = { _ in
+            Transcript([.init(text: "To be, or not to be.", start: 0, end: 2), .init(text: " That is the question.", start: 2, end: 4), .init(text: " Is it?", start: 6.5, end: 8)])
+        }
+        defer { FileViewerController.transcriberForTests = nil; FileViewerController.speakersForTests = nil }
+        for (name, size) in [("ipad", CGSize(width: 1180, height: 820)), ("iphone", CGSize(width: 390, height: 844))] {
+            FileViewerController.speakersForTests = nil
+            let url = try wav()
+            defer { TranscriptStore.remove(for: url) }
+            let viewer = show(url, size: size)
+            viewer.navigationController?.traitOverrides.horizontalSizeClass = name == "ipad" ? .regular : .compact
+            viewer.transcribe()
+            for _ in 0..<100 where viewer.transcript == nil { try await Task.sleep(for: .milliseconds(50)) }
+            let view = try XCTUnwrap(name == "ipad" ? viewer.transcriptView : (viewer.navigationController?.topViewController as? TranscriptScreen)?.transcriptView, name)
+            XCTAssertFalse(view.speakersButton.isHidden, name)
+            XCTAssertNil(viewer.transcript?.speakers, "nobody asked for names yet")
+
+            // Cancelled: as it was.
+            FileViewerController.speakersForTests = { _ in try await Task.sleep(for: .seconds(20)); return [] }
+            view.speakersButton.sendActions(for: .touchUpInside)
+            XCTAssertTrue(viewer.speakerSearch.isRunning, name)
+            view.speakersButton.sendActions(for: .touchUpInside)
+            for _ in 0..<100 where view.speakersButton.title(for: .normal) != "Speaker Names" { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(view.speakersButton.title(for: .normal), "Speaker Names", name)
+            XCTAssertNil(viewer.transcript?.speakers, name)
+
+            FileViewerController.speakersForTests = { _ in [.init(speaker: 4, start: 0, end: 2), .init(speaker: 1, start: 2, end: 4), .init(speaker: 4, start: 6, end: 8)] }
+            view.speakersButton.sendActions(for: .touchUpInside)
+            for _ in 0..<100 where viewer.transcript?.speakers == nil { try await Task.sleep(for: .milliseconds(50)) }
+            XCTAssertEqual(view.textView.text, "Speaker 1  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\nSpeaker 1  0:06\nIs it?\n", name)
+            XCTAssertTrue(view.speakersButton.isHidden, name)
+            viewer.rename(0, to: "Hamlet")
+            XCTAssertEqual(view.textView.text, "Hamlet  0:00\nTo be, or not to be.\nSpeaker 2  0:02\nThat is the question.\nHamlet  0:06\nIs it?\n", name)
+            XCTAssertEqual(TranscriptStore.kept(for: url)?.text, "Hamlet: To be, or not to be.\n\nSpeaker 2: That is the question.\n\nHamlet: Is it?\n", name)
+            try await Task.sleep(for: .seconds(1))
+            let top = try XCTUnwrap(viewer.navigationController?.topViewController?.view)
+            let shot = XCTAttachment(image: UIGraphicsImageRenderer(bounds: top.bounds).image { top.layer.render(in: $0.cgContext) })
+            shot.name = "speakers-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+    }
+
     func testCancellingATranscriptionShowsNothing() async throws {
-        FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return "never" }
+        FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return Self.words }
         defer { FileViewerController.transcriberForTests = nil }
         let viewer = show(try wav())
         viewer.transcribe()

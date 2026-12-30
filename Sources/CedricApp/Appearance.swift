@@ -18,6 +18,8 @@ extension Notification.Name {
     static let cedricFocusUnitChanged = Notification.Name("CedricFocusUnitChanged")
     /// A setting nothing restyles for changed (auto-close, quit on last
     /// close): the Settings window shows it.
+    /// View › Show File Details.
+    static let cedricFileDetailsChanged = Notification.Name("CedricFileDetailsChanged")
     static let cedricSettingsChanged = Notification.Name("CedricSettingsChanged")
 }
 
@@ -256,6 +258,12 @@ final class Settings {
     var showGitChanges: Bool {
         get { defaults.object(forKey: "showGitChanges") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "showGitChanges"); changed() }
+    }
+
+    /// View › Show File Details: beside a sound, movie, image or 3D model. On by default.
+    var showFileDetails: Bool {
+        get { defaults.object(forKey: "showFileDetails") == nil || defaults.bool(forKey: "showFileDetails") }
+        set { defaults.set(newValue, forKey: "showFileDetails"); NotificationCenter.default.post(name: .cedricFileDetailsChanged, object: nil) }
     }
 
     /// Edit › Auto-Close Brackets and Quotes (code only, not prose). On by default.

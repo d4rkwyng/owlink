@@ -78,3 +78,50 @@ To check a file: `shasum -a 256 Resources/Preview/<file>`. To update: download
 the new tarball from the registry, compare its `sha512` with
 `npm view <name>@<version> dist.integrity`, copy the same files, and update
 the tables above.
+
+## Speaker names: pyannote community-1
+
+Not in the repository or the app: Owlink downloads these files from
+[FluidInference/speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml)
+at revision `7eab74f3463c736418d0eb10296261ae581146c9` the first time
+someone uses Speaker Names, after asking
+(Sources/CedricAI/SpeakerModel.swift). Each is checked against the size
+and SHA-256 below when it arrives, and the SHA-256 again before each use.
+
+License: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as that
+repository's NOTICE.md states for these files. Credits:
+
+- The segmentation model and the pipeline: pyannote,
+  [speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1).
+- The voice embedding model: [WeSpeaker](https://github.com/wenet-e2e/wespeaker).
+- The PLDA parameters: BUT Speech@FIT.
+- The conversion to Core ML: Fluid Inference. The files are modified from
+  the originals in that way; Owlink doesn't change them further.
+
+How voices are put together (Sources/CedricCore/Speakers.swift) is Owlink's
+own code, after the method and settings of that pipeline.
+
+- Alexis Plaquet and Hervé Bredin, "Powerset multi-class cross entropy loss
+  for neural speaker diarization", Interspeech 2023.
+- Hongji Wang et al., "Wespeaker: A research and production oriented speaker
+  embedding learning toolkit", ICASSP 2023.
+- Federico Landini, Ján Profant, Mireia Diez and Lukáš Burget, "Bayesian HMM
+  clustering of x-vector sequences (VBx) in speaker diarization: theory,
+  implementation and analysis on standard tasks", Computer Speech & Language,
+  2022.
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `Segmentation.mlmodelc/coremldata.bin` | 812 | `ea51481b8bd3e496ad3cf16f066ddaa37f20e8772eaac76b3393c28de20e06bc` |
+| `Segmentation.mlmodelc/model.mil` | 43063 | `d37e4ce30b406a6b34f765f769b9baed3178cc0c2b2e299c641daa43a052dd3f` |
+| `Segmentation.mlmodelc/weights/weight.bin` | 5959360 | `c3189a64946c75bc24fcb98afe89ad78c52bdbadfdf65e857fb1b81e2cc9fbb2` |
+| `FBank.mlmodelc/coremldata.bin` | 853 | `57ac436bb0671cbb5527a339134d695f752eb77f7a18966b93c6835335595759` |
+| `FBank.mlmodelc/model.mil` | 15667 | `27aaeb21569e81bdbe2eef87789f50a37cfea800039bd134448a9417de2f30ed` |
+| `FBank.mlmodelc/weights/weight.bin` | 1776896 | `9e83fdd3ea78064b078069e4d9141603c61c47a27fd19e7e3142ff7476f8db36` |
+| `Embedding.mlmodelc/coremldata.bin` | 704 | `4a705bac27d151d9642f37609296042a15602a42253039e0921dc9e75da7e004` |
+| `Embedding.mlmodelc/model.mil` | 78432 | `22fa958aef72a561c21f874a07cbdcd30fdf40ee961c0bc2fb67c119273b46d3` |
+| `Embedding.mlmodelc/weights/weight.bin` | 13412288 | `99356b2985b8d43880a657024d941d450b38820451ccff903f76ed4e52d1868b` |
+| `PldaRho.mlmodelc/coremldata.bin` | 763 | `4d9741477f721c79b09fcdfe455110c4b7d4272e2de3496bf1729d966d3ee418` |
+| `PldaRho.mlmodelc/model.mil` | 7613 | `83aee2e5310d19b5f202aea97d07a0e12102556d1b32ef3ed08b36f7f9725041` |
+| `PldaRho.mlmodelc/weights/weight.bin` | 200192 | `80f7d229202636d372428c90596f11a91545f07da77259f07153aaf225914a36` |
+| `plda-parameters.json` | 89416 | `38ee28d4269c076cef254ee760bbd811f0738a92e0f01f9699ad372828c5de8f` |

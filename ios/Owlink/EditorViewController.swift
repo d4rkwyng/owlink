@@ -532,6 +532,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         // Horizontal margins clear the corner curve; safe-area side insets
         // continue to apply in landscape.
         statusBar.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 24, bottom: 0, trailing: 24)
+        // iPadOS 26 draws the window's resize handle over the bottom trailing corner, about 30 points wide.
+        if #available(iOS 26.0, *), traitCollection.userInterfaceIdiom == .pad { statusBar.directionalLayoutMargins.trailing = 44 }
         statusBar.insetsLayoutMarginsFromSafeArea = true
         var guide: UILayoutGuide = statusBar.layoutMarginsGuide
         if #available(iOS 26.0, *) { guide = statusBar.layoutGuide(for: .margins(cornerAdaptation: .horizontal)) }
@@ -2550,6 +2552,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let area = owlArea()
         guard area.width >= OwlSprite.size, area.height >= OwlSprite.size else {
             if askPanel != nil { owlSprite.isHidden = true }
+            keepGridClearOfOwl()
             return
         }
         let size = CGSize(width: OwlSprite.size, height: OwlSprite.size)
@@ -2558,8 +2561,17 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             setOwlFrame(OwlPlacement.avoidingFolds(f, folds: folds(), in: area), inRail: false)
         }
         applyOwlHidden()
+        keepGridClearOfOwl()
         layoutBubble(area: area)
         fadeOwlNearCaret()
+    }
+
+    /// Room under a CSV grid's last rows, so they scroll clear of him when he sits over its lower half.
+    private func keepGridClearOfOwl() {
+        guard let grid = preview?.csv, let gridView = grid.viewIfLoaded, gridView.isDescendant(of: view) else { return }
+        let area = gridView.convert(gridView.bounds, to: view)
+        let covers = previewOn && !owlSprite.isHidden && owlFrame.intersects(area) && owlFrame.midY > area.midY
+        grid.bottomClearance = covers ? area.maxY - owlFrame.minY : 0
     }
 
     private func layoutBubble(area: CGRect) {
@@ -2569,7 +2581,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         let fold = FoldLayout.crossingFolds(folds(), content: area).first
         let lane = FoldLayout.lane(in: area, folds: folds(), trailing: fold.map { o.midX > $0.midX } ?? true)
         guard lane.width > 60, lane.height > 40 else { return }
-        let size = hintBar.fit(width: lane.width - 8)
+        let size = hintBar.fit(width: lane.width - 8, maxHeight: lane.height * 0.45)
         let b = OwlPlacement.bubbleYDown(owl: o, size: size, in: lane, avoid: hintedRect())
         hintBar.tailOnTop = b.tailOnTop
         hintBar.tailAtLeft = b.tailAtLeft
@@ -2603,6 +2615,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         } else {
             UIView.animate(withDuration: 0.16) { self.setOwlFrame(f, inRail: slot != nil) }
         }
+        keepGridClearOfOwl()
         layoutBubble(area: area)
         fadeOwlNearCaret()
     }
