@@ -411,7 +411,7 @@ public enum HardWrap {
     /// two CJK characters).
     static func tokens(_ content: String, joiningPrevious previous: Token?) -> [Token] {
         var (text, hard) = splitHardBreak(content)
-        text = text.trimmingCharacters(in: .whitespaces)
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))   // a no-break space is text
         var out: [Token] = []
         var word = ""
         var pendingSpace = previous != nil     // a line break is a space
@@ -474,7 +474,8 @@ public enum HardWrap {
     }
 
     static func splitHardBreak(_ content: String) -> (String, String?) {
-        if content.hasSuffix("\\"), content.count > 1 { return (String(content.dropLast()), "\\") }
+        // A backslash alone is the line's text (hunt30-10).
+        if content.hasSuffix("\\"), content.dropLast().contains(where: { !" \t".contains($0) }) { return (String(content.dropLast()), "\\") }
         var spaces = 0
         for c in content.reversed() { if c == " " { spaces += 1 } else { break } }
         if spaces >= 2, content.count > spaces { return (String(content.dropLast(spaces)), "  ") }

@@ -1204,17 +1204,19 @@ public final class SessionStore: @unchecked Sendable {
     }
 
     /// Puts `id`'s journaled path back to `prior` after a write the journal
-    /// was written for failed. Best effort: if this write fails too, the
-    /// journal stays as it was.
+    /// was written for failed. If this write fails too, the next write of
+    /// any tab puts it right (astra-615).
     private func unjournalPath(_ id: UUID, restoring prior: String?) {
         guard pendingPaths[id] != prior else { return }
         var paths = pendingPaths
         paths[id] = prior
         let main = hold == nil || journalAbsentAtLaunch
-        guard let data = try? encodeJournal(pending, reopened: pendingReopened, paths: paths, numbered: hold == nil),
-              (try? writeDurably(data, to: main ? journalFile : heldJournalFile)) != nil else { return }
         pendingPaths = paths
+        guard !failUnjournal, let data = try? encodeJournal(pending, reopened: pendingReopened, paths: paths, numbered: hold == nil),
+              (try? writeDurably(data, to: main ? journalFile : heldJournalFile)) != nil else { journalStale = true; return }
     }
+    /// Tests: the write in `unjournalPath` fails.
+    var failUnjournal = false
 
     private func journal(_ id: UUID, reopened: Bool, path: String?) throws {
         let fresh = !committed.contains(id) && !pending.contains(id)

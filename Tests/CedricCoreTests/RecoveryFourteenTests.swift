@@ -150,6 +150,29 @@ import Testing
         #expect(relaunch.readBuffer(tab.id) == "A's draft")
     }
 
+    /// astra-615: the journal's correction fails too. The next write of any tab puts it right.
+    @Test func fixTheNextWriteCorrectsAPathLeftByTwoFailedWrites() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: a, hasBuffer: true), other = UUID()
+        try first.writeBuffer(tab.id, text: "A's draft", path: a)
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        try first.writeBuffer(other, text: "other")
+        let restore = try blockBuffer(first, tab.id)
+        first.failUnjournal = true
+        #expect(throws: (any Error).self) { try first.writeBuffer(tab.id, text: "B's text", path: b) }
+        first.failUnjournal = false
+        try restore()
+        try first.writeBuffer(other, text: "other, typed on")
+
+        let relaunch = SessionStore(directory: dir)
+        guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+        #expect(s.allTabs.first { $0.id == tab.id }?.path == a)
+        #expect(relaunch.readBuffer(tab.id) == "A's draft")
+        #expect(relaunch.readBuffer(other) == "other, typed on")
+    }
+
     @Test func guardASuccessfulSaveAsBufferWriteFollowsTheCopy() throws {
         let dir = tempDir()
         defer { try? fm.removeItem(at: dir) }

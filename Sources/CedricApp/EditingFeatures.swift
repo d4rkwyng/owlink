@@ -436,10 +436,11 @@ extension EditorWindowController {
         // bookmark record: called before the group, AppKit registers the
         // text's undo ahead of that record and an undo then restores the
         // bookmarks before the text moves them again (tools-check bookmarks).
-        let accepted = textView.isEditable && !textView.hasMarkedText()
         let text = storage.string as NSString
-        let moves = !editing.bookmarks.isEmpty
-            && (NSMaxRange(range) > text.length || Bookmarks.canMove(replacing: text.substring(with: range), with: replacement))
+        // Never outside the text: AppKit raises an exception, or puts the words in the wrong place.
+        guard range.location >= 0, range.length >= 0, NSMaxRange(range) <= text.length else { return false }
+        let accepted = textView.isEditable && !textView.hasMarkedText()
+        let moves = !editing.bookmarks.isEmpty && Bookmarks.canMove(replacing: text.substring(with: range), with: replacement)
         let marks: Bookmarks? = accepted
             ? (bookmarks ?? (!moves ? nil
                 : editing.bookmarks.replacing(range, with: replacement, in: storage.string as NSString,

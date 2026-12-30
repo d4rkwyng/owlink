@@ -66,6 +66,14 @@ public struct SpeakerModel: Sendable {
         files.allSatisfy { ModelStore.sha256Hex(ofFileAt: folder.appendingPathComponent($0.path)) == $0.sha256 } ? folder : nil
     }
 
+    /// `verified`, and a model that is no longer right goes: `isInstalled` looks at sizes alone, so one damaged at the
+    /// same size was never got again, and Speaker Names failed each time (hunt30-06). The next try downloads it.
+    func verifiedOrRemoved() -> URL? {
+        if let folder = verified() { return folder }
+        try? FileManager.default.removeItem(at: folder)
+        return nil
+    }
+
     private static func size(_ url: URL) -> Int64? {
         var st = stat()
         guard lstat(url.path, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }

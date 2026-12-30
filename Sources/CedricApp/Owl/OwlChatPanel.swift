@@ -1521,7 +1521,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let shown = Array(ps.prefix(OwlTools.maxProposals))
         for (i, p) in shown.enumerated() {
             let c = OwlEditCard(p, index: i, of: shown.count, target: self, apply: #selector(applyCard(_:)),
-                                skip: #selector(skipCard(_:)), askAgain: #selector(askAgain(_:)))
+                                skip: #selector(skipCard(_:)), askAgain: #selector(askAgain(_:)), applyAnyway: #selector(applyAnyway(_:)))
             c.onLayout = { [weak self] in self?.layoutCards() }
             c.translatesAutoresizingMaskIntoConstraints = false
             cardsStack.addArrangedSubview(c)
@@ -1618,24 +1618,49 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
 
     private func card(for sender: Any?) -> OwlEditCard? {
         guard let b = sender as? NSButton else { return cards.first }
-        return cards.first { $0.applyButton === b || $0.skipButton === b || $0.askAgainButton === b }
+        return cards.first { $0.applyButton === b || $0.skipButton === b || $0.askAgainButton === b || $0.applyAnywayButton === b }
     }
 
     @objc private func applyCard(_ sender: Any?) { if let c = card(for: sender) { apply(c) } }
     @objc private func skipCard(_ sender: Any?) { if let c = card(for: sender) { skip(c) } }
 
+    /// Apply Anyway…: Owlink's check refused the edit. Asked once, Cancel the default, then as Apply does: only where
+    /// the text still is what the card shows, one undo step.
+    @objc private func applyAnyway(_ sender: Any?) {
+        guard let c = card(for: sender), case .failsValidation(let why) = state(of: c.proposal), panel.attachedSheet == nil else {
+            NSSound.beep(); refreshCards(); return
+        }
+        let alert = NSAlert()
+        alert.messageText = OwlApplyAnyway.title
+        alert.informativeText = OwlApplyAnyway.message(why)
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        let anyway = alert.addButton(withTitle: OwlApplyAnyway.confirm)
+        cancel.keyEquivalent = "\r"
+        anyway.keyEquivalent = ""
+        alert.escapePresses(cancel)
+        alert.beginSheetModal(for: panel) { [weak self, weak c] response in
+            MainActor.assumeIsolated {
+                // The card can go meanwhile (a reload, a new question).
+                guard response == .alertSecondButtonReturn, let self, let c, self.cards.contains(where: { $0 === c }) else { return }
+                self.apply(c, ignoringCheck: true)
+            }
+        }
+    }
+
     /// Apply the first card (checks).
     @discardableResult
-    @objc func applyProposal(_ sender: Any?) -> Bool { cards.first.map(apply) ?? false }
+    @objc func applyProposal(_ sender: Any?) -> Bool { cards.first.map { apply($0) } ?? false }
 
     /// Apply: one undo step, only where the proposal applies now (its text
     /// once in the document); otherwise the card says why and offers Ask Again.
     @discardableResult
-    func apply(_ c: OwlEditCard) -> Bool {
+    func apply(_ c: OwlEditCard, ignoringCheck: Bool = false) -> Bool {
         guard let tab else { return false }
         // The file may have become read-only since the card was shown.
         tab.recheckWriteAccess()
-        let now = state(of: c.proposal)
+        let now = ignoringCheck ? c.proposal.ignoringCheck.state(text: tab.textView.string as NSString, generation: tab.doc.changeCount,
+                                                                 readOnly: documentIsReadOnly)
+            : state(of: c.proposal)
         guard case .ready(let range) = now else {
             c.show(now)
             NSSound.beep()

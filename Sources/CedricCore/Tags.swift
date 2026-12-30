@@ -203,7 +203,7 @@ public enum Tags {
             // A leading U+FEFF on line 0 is a UTF-8 BOM. Drop it for the
             // front-matter test, the inline scan, and the snippet.
             var l = l
-            if line == 0, l.hasPrefix("\u{FEFF}") { l.removeFirst() }
+            while line == 0, l.hasPrefix("\u{FEFF}") { l.removeFirst() }   // a file can start with two (grok17-01)
             if line == 0 {
                 if l.trimmingCharacters(in: .whitespaces) == "---" { front = FrontMatter(); return }
             }

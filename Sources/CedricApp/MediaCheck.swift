@@ -225,8 +225,30 @@ extension DevChecks {
             sync {
                 if let s = sound?.window?.attachedSheet { sound?.window?.endSheet(s) }
                 expect(sound?.transcript?.lines.count == 2, "and the last transcript stays")
+                // The recording is replaced on disk while it is transcribed again, by a transcriber that finishes all the same.
+                MediaTabController.transcriberForChecks = { _, _ in
+                    try? await Task.sleep(for: .seconds(1))
+                    return Transcript(lines: [.init(start: 0, text: "of the old sound")])
+                }
+                expect(sound?.details.transcript.title.stringValue == "Transcript", "the transcript is this recording's")
+                pressTranscribe()
+                expect(sound?.transcription != nil, "transcribing again")
+                try? FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 60)], ofItemAtPath: wav.path)
+                sound?.reloadIfChangedOnDisk()
+            },
+            until("a changed recording stops it") { sound?.transcription == nil && sound?.isReady == true },
+            sync {
+                expect(sound?.transcript?.lines.count == 2, "what was made of the old sound isn't shown as the new one's")
+                expect(sound?.details.transcript.title.stringValue == "Transcript of an earlier version" && sound?.details.transcript.speakersButton.isHidden == true,
+                       "the transcript stays, and says it is of an earlier version", sound?.details.transcript.title.stringValue ?? "-")
+                pressTranscribe()
+            },
+            until("Transcribe Again makes the new one") { sound?.transcript?.lines.first?.text == "of the old sound" },
+            sync {
+                expect(sound?.details.transcript.title.stringValue == "Transcript", "which is this recording's")
                 MediaTabController.transcriberForChecks = nil
             },
+            snapshot("media-transcript-again.png"),
             sync { app.open(song) },
             until("a song's tags are listed first") {
                 app.mediaTabs.last?.details.panel.rows.prefix(3).map(\.value) == ["Night Flight", "Samantha", "Owl Songs"]

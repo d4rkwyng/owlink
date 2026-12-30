@@ -35,6 +35,7 @@ import CedricCore
         try Data(repeating: 8, count: 9000).write(to: file)
         #expect(m.isInstalled && m.verified() == nil)
         await #expect(throws: SpeakerFinder.ModelMissing()) { try await SpeakerFinder.turns(in: file, model: m) }
+        #expect(!m.isInstalled, "so the next try gets it again")
         // Got again: right again.
         try await m.download(configuration: BlobProtocol.configuration)
         #expect(m.verified() != nil)

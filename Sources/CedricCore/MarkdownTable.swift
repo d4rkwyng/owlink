@@ -231,7 +231,7 @@ public enum MarkdownTable {
     /// The table around the caret, with or without its delimiter row yet.
     static func find(in text: NSString, selection sel: NSRange) -> Found? {
         guard MarkdownLists.valid(sel, in: text) else { return nil }
-        let lineR = text.lineRange(for: NSRange(location: sel.location, length: 0))
+        let lineR = MarkdownLists.lineRange(text, at: sel.location)
         let content = MarkdownLists.lineContent(text, lineR)
         guard NSMaxRange(sel) <= NSMaxRange(content) else { return nil }
         let line = text.substring(with: content)
@@ -240,7 +240,7 @@ public enum MarkdownTable {
         var start = content.location
         var up = 0
         while start > 0, lines.count < maxLines {
-            let r = text.lineRange(for: NSRange(location: start - 1, length: 0))
+            let r = MarkdownLists.lineRange(text, at: start - 1)
             let s = text.substring(with: MarkdownLists.lineContent(text, r))
             guard isRow(s) else { break }
             lines.insert(s, at: 0)
@@ -250,7 +250,7 @@ public enum MarkdownTable {
         var end = NSMaxRange(lineR)
         var lastEnd = NSMaxRange(content)
         while end < text.length, NSMaxRange(lineR) > NSMaxRange(content), lines.count < maxLines {
-            let r = text.lineRange(for: NSRange(location: end, length: 0))
+            let r = MarkdownLists.lineRange(text, at: end)
             let c = MarkdownLists.lineContent(text, r)
             let s = text.substring(with: c)
             guard isRow(s) else { break }
@@ -329,7 +329,7 @@ public enum MarkdownTable {
     /// table (the row goes). Nil elsewhere, and on the delimiter row.
     public static func newline(in text: NSString, selection sel: NSRange) -> TextEdit? {
         guard sel.length == 0, let f = find(in: text, selection: sel), isTable(f.region.lines) else { return nil }
-        let lineStart = text.lineRange(for: NSRange(location: sel.location, length: 0)).location
+        let lineStart = MarkdownLists.lineRange(text, at: sel.location).location
         var lines = f.region.lines
         let row = f.region.index
         let line = lines[row]

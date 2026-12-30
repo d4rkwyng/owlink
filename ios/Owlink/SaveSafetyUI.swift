@@ -298,7 +298,7 @@ extension EditorViewController {
 
     fileprivate func noteDraftWrite(ok: Bool, savedAt: Date) {
         // It replaced every record before it.
-        if ok, let k = recordsSavedAt.lastIndex(of: savedAt) { recordsSavedAt.removeFirst(k) }
+        if ok, let k = recordsSavedAt.lastIndex(of: savedAt) { recordsSavedAt.removeFirst(k); clearMovedFrom() }
         guard draftWriteFailed == ok else { return }
         draftWriteFailed = !ok
         onDraftWriteFailureChanged?(!ok)
@@ -315,11 +315,11 @@ extension EditorViewController {
         if RecoveryClose.writesOffMain(record) {
             DispatchQueue.global(qos: .userInitiated).async {
                 let ok = kept()
-                DispatchQueue.main.async { MainActor.assumeIsolated { if ok { self.lastWrite = self.now() }; done(ok) } }
+                DispatchQueue.main.async { MainActor.assumeIsolated { if ok { self.lastWrite = self.now(); self.clearMovedFrom() }; done(ok) } }
             }
         } else {
             let ok = kept()
-            if ok { lastWrite = now() }
+            if ok { lastWrite = now(); clearMovedFrom() }
             done(ok)
         }
     }
@@ -336,22 +336,26 @@ extension EditorViewController {
 
     /// The document was renamed or moved while open (opus-13): key future recovery copies
     /// under the new path, refresh the bookmark, write a copy under the new path if unsaved,
-    /// and clear the stale copy at the old path only after the new one is queued.
+    /// and clear the copy at the old path only once the new one is on disk: until then it is the only one (hunt30-02).
     func documentMoved(to newURL: URL) {
         let oldPath = path
         let newPath = newURL.standardizedFileURL.path
         guard oldPath != newPath else { return }
-        let oldSavedAt = recordsSavedAt
+        if !recordsSavedAt.isEmpty { movedFrom.append((oldPath, recordsSavedAt)) }
         recordsSavedAt = []
         path = newPath
         bookmark = try? newURL.bookmarkData(options: .minimalBookmark)
-        if !stopped, let doc = document, doc.hasUnsavedChanges {
-            writeNow()
-        }
-        if !oldSavedAt.isEmpty {
-            let store = SaveSafetyStores.recovery
-            SaveSafetyStores.queue.async { store.clear(documentPath: oldPath, onlyIfSavedAtOneOf: oldSavedAt) }
-        }
+        if document?.hasUnsavedChanges == true { writeNow() } else { clearMovedFrom() }
+    }
+
+    /// Copies left at the paths the document had, while the copy at its new path isn't written yet.
+    private var movedFrom: [(path: String, savedAt: [Date])] = []
+
+    private func clearMovedFrom() {
+        guard !movedFrom.isEmpty else { return }
+        let store = SaveSafetyStores.recovery, old = movedFrom
+        movedFrom = []
+        SaveSafetyStores.queue.async { for m in old { store.clear(documentPath: m.path, onlyIfSavedAtOneOf: m.savedAt) } }
     }
 
     /// Saved (or closed cleanly): the copy goes. Later edits write again.
@@ -359,6 +363,7 @@ extension EditorViewController {
         timer?.invalidate()
         timer = nil
         lastWrite = nil
+        clearMovedFrom()
         guard !recordsSavedAt.isEmpty else { return }
         let savedAt = recordsSavedAt
         let store = SaveSafetyStores.recovery, path = path
@@ -388,6 +393,7 @@ extension EditorViewController {
                 MainActor.assumeIsolated {
                     if outcome == .dismiss {
                         self.lastWrite = self.now()
+                        self.clearMovedFrom()
                         self.stopped = true
                     }
                     self.lastKeptCopyWritten = outcome == .dismiss
@@ -412,6 +418,7 @@ extension EditorViewController {
                 if RecoveryClose.keepCopy(of: record, write: confirm) == .stayOpen { lastKeptCopyWritten = false; return .stayOpen }
                 lastKeptCopyWritten = true
                 lastWrite = now()
+                clearMovedFrom()
             }
         } else {
             clear()

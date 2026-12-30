@@ -265,4 +265,12 @@ import Testing
         #expect(TextTool.allCases.filter(\.isParagraphBased) == [.reflowParagraph])
         #expect(!TextTool.reflowParagraph.displayName.lowercased().contains("colour"))
     }
+
+    /// hunt30-10: a line whose only text is a backslash is text, not a hard break of nothing.
+    @Test func aLoneBackslashAndNoBreakSpacesStay() {
+        #expect(HardWrap.reflow("- [x]   \\\n", columns: 72).contains("\\"))
+        #expect(HardWrap.reflow("one\n\n\u{A0}\\\n\ntwo", columns: 72) == "one\n\n\u{A0}\\\n\ntwo")
+        #expect(HardWrap.reflow("Il coûte 10\u{A0}€ ici\net là\u{A0}", columns: 72).filter { $0 == "\u{A0}" }.count == 2)
+        #expect(HardWrap.reflow("one  two\\\nthree", columns: 72) == "one two\\\nthree")
+    }
 }

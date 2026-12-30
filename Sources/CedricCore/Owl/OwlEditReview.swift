@@ -308,6 +308,16 @@ public enum OwlEditReview {
     }
 }
 
+/// Apply Anyway… on a card whose edit failed Owlink's check: what it asks, once, on the Mac, iPhone and iPad.
+public enum OwlApplyAnyway {
+    public static let button = String(localized: "Apply Anyway…")
+    public static let title = String(localized: "Apply this change anyway?")
+    public static let confirm = String(localized: "Apply Anyway")
+    public static func message(_ why: String) -> String {
+        String(localized: "\(why)\n\nOwlink’s check can be wrong. The file isn’t saved until you save it, and Undo takes the change back.")
+    }
+}
+
 /// What an Apply does with the undo stack. A refused change (the text
 /// view declines the edit) opens no group and records no bookmarks, so
 /// it cannot leave an empty "Cedric's Edit" step. An accepted change

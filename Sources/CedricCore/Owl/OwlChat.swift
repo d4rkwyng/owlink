@@ -468,7 +468,8 @@ public struct OwlEditProposal: Sendable, Equatable {
         /// The document can't be edited (read-only tab, iOS read mode).
         case readOnly
         /// The edit's validation found a hard problem (`OwlEditCheck`):
-        /// "Doesn't parse: …". Apply stays off.
+        /// "Doesn't parse: …". Apply stays off, and Apply Anyway… is offered
+        /// (the text is there and can be edited: else `.stale`, `.readOnly`).
         case failsValidation(String)
     }
 
@@ -817,6 +818,14 @@ public struct OwlEditProposal: Sendable, Equatable {
     func validated(_ s: ApplyState) -> ApplyState {
         if case .ready = s, let why = check.failureText { return .failsValidation(why) }
         return s
+    }
+
+    /// The same edit without the validation's verdict, for Apply Anyway…: the check can be wrong, and the person
+    /// asked for the edit. A changed text or a read-only document still refuses it (`state`).
+    public var ignoringCheck: OwlEditProposal {
+        var p = self
+        p.check = .clean
+        return p
     }
 
     /// Apply may be offered: ready, and nothing hard found by the validation.

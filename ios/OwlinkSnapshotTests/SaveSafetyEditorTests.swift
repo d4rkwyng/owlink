@@ -464,6 +464,67 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: path))
     }
 
+    /// hunt30-02: the document moved and the copy under its new path couldn't be written. The copy at the old path is
+    /// then the only one, and stays until a later write succeeds.
+    func testAMovedDocumentsOldCopyStaysUntilTheNewOneIsWritten() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let doc = TextDocument(fileURL: dir.appendingPathComponent("old.txt")), moved = dir.appendingPathComponent("new.txt")
+        doc.updateChangeCount(.done)
+        let old = doc.recoveryPath, new = moved.standardizedFileURL.path
+        defer { for p in [old, new] { SaveSafetyStores.recovery.clear(documentPath: p) } }
+        nonisolated(unsafe) var fail = false
+        let writer = RecoveryWriter(document: doc, snapshot: { "unsaved" }, checkedWrite: { record in
+            if fail { return false }
+            return (try? SaveSafetyStores.recovery.write(record)) != nil
+        })
+        writer.writeNow()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        fail = true
+        writer.documentMoved(to: moved)
+        spin { writer.draftWriteFailed }
+        XCTAssertTrue(writer.draftWriteFailed)
+        SaveSafetyStores.flush()
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: new))
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: old)?.text, "unsaved", "the only copy stays")
+        fail = false
+        writer.writeNow()
+        spin { !writer.draftWriteFailed }
+        SaveSafetyStores.flush()
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: new)?.text, "unsaved")
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: old), "then it goes")
+        // Saved while only the old copy is there: nothing is offered later.
+        fail = true
+        writer.documentMoved(to: dir.appendingPathComponent("third.txt"))
+        spin { writer.draftWriteFailed }
+        writer.clear()
+        SaveSafetyStores.flush()
+        XCTAssertNil(SaveSafetyStores.recovery.read(documentPath: new))
+    }
+
+    /// The copies made before a conflict is settled: unsaved text of a file with mixed line endings keeps each line's own.
+    func testTheConflictCopyKeepsMixedLineEndings() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let bytes = Data("one\r\ntwo\nthree\r\n".utf8)
+        try bytes.write(to: url)
+        let doc = TextDocument(fileURL: url)
+        var opened: Bool?
+        doc.open { opened = $0 }
+        spin { opened != nil }
+        XCTAssertEqual(opened, true)
+        XCTAssertTrue(doc.mixedLineEndings)
+        var failure: ConflictResolver.Failure??
+        ConflictResolver(document: doc).backUp(.init(current: nil, others: []), unsavedText: doc.text) { failure = .some($0) }
+        spin { failure != nil }
+        XCTAssertNil(failure ?? nil)
+        let copies = SaveSafetyStores.copies.copies(forDocumentPath: doc.recoveryPath)
+        let unsaved = try XCTUnwrap(copies.first { $0.kind == .unsavedText })
+        XCTAssertEqual(SaveSafetyStores.copies.data(for: unsaved), bytes)
+        var closed = false
+        doc.close { _ in closed = true }
+        spin { closed }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Another window's draft for the same path stays.
     func testClearLeavesADraftThisEditorDidNotWrite() throws {
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))

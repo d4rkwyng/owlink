@@ -138,6 +138,67 @@ final class AskCedricApplyQuoteTests: XCTestCase {
         XCTAssertEqual(editor.textView.text, "{\"limit\": 20}\n")
     }
 
+    /// Apply Anyway… (cedric-use-09): asks once, one Undo, and never past a changed text or a read-only document.
+    func testApplyAnywayAsksOnceAndIsOneUndo() throws {
+        let text = "{\"limit\": 10}\n", broken = "{\"limit\": 10,,}\n"
+        let editor = editor(text)
+        editor.setLanguage(.json)
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        let s = OwlDocumentSnapshot(text: text, generation: editor.generation, fileName: "main.swift", language: "json")
+        func card() throws -> UUID {
+            var p = try OwlEditProposal.anchored(find: "10", replace: "10,,", in: s).get()
+            p.validate(in: s, script: nil)
+            let entry = AskCedricModel.Entry(role: .owl, text: "", cards: [.init(id: 0, proposal: p, needsShowAll: false, firstLine: 1, lastLine: 1)])
+            model.entries = [entry]
+            model.refreshCards()
+            return entry.id
+        }
+        func refused() -> Bool { if case .failsValidation = model.entries.first?.cards.first?.state { true } else { false } }
+
+        var id = try card()
+        XCTAssertTrue(refused(), "\(String(describing: model.entries.first?.cards.first?.state))")
+        model.applyCard(entry: id, card: 0)
+        XCTAssertEqual(editor.textView.text, text, "Apply stays off")
+        model.askApplyAnyway(entry: id, card: 0)
+        XCTAssertEqual(editor.textView.text, text, "nothing before the answer")
+        XCTAssertNotNil(model.anywayQuestion)
+        model.answerApplyAnyway(false)
+        XCTAssertNil(model.anywayQuestion)
+        XCTAssertEqual(editor.textView.text, text, "Cancel changes nothing")
+        XCTAssertTrue(refused(), "and the card stays")
+        model.askApplyAnyway(entry: id, card: 0)
+        model.answerApplyAnyway(true)
+        XCTAssertEqual(editor.textView.text, broken)
+        XCTAssertNil(model.anywayQuestion, "asked once")
+        XCTAssertEqual(model.entries.first?.cards.count, 0)
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, text, "one Undo")
+
+        // The text changes while it asks, then before it is pressed.
+        id = try card()
+        model.askApplyAnyway(entry: id, card: 0)
+        editor.textView.selectedRange = NSRange(location: 11, length: 0)
+        editor.textView.insertText("5")
+        let typed = "{\"limit\": 150}\n"
+        XCTAssertEqual(editor.textView.text, typed)
+        model.answerApplyAnyway(true)
+        XCTAssertEqual(editor.textView.text, typed, "never over a changed text")
+        model.askApplyAnyway(entry: id, card: 0)
+        XCTAssertNil(model.anywayQuestion)
+        XCTAssertFalse(refused(), "no Apply Anyway… on a stale card")
+
+        // Read-only.
+        editor.textView.undoManager?.undo()
+        XCTAssertEqual(editor.textView.text, text)
+        id = try card()
+        let writable = model.documentNow
+        model.documentNow = { var n = writable(); n.readOnly = true; return n }
+        model.askApplyAnyway(entry: id, card: 0)
+        XCTAssertNil(model.anywayQuestion)
+        XCTAssertEqual(model.entries.first?.cards.first?.state, .readOnly)
+    }
+
     /// Cedric's edit over several lines, right after typing: one Undo takes back his edit and nothing
     /// that was typed, and Redo brings it back.
     func testOneUndoTakesBackCedricsEditAndKeepsWhatWasTyped() throws {

@@ -49,10 +49,12 @@ public struct Transcript: Codable, Equatable, Sendable {
     /// The names people gave the speakers, "" for one without. nil: nobody
     /// has looked who speaks; empty: it is one person.
     public var speakers: [String]?
+    /// The recording changed on disk after this was made from it.
+    public var isOfEarlierRecording: Bool?
     /// What the lines were made of, while the app runs.
     public var segments: [TranscriptText.Segment] = []
 
-    private enum CodingKeys: String, CodingKey { case lines, isUnsaved, speakers }
+    private enum CodingKeys: String, CodingKey { case lines, isUnsaved, speakers, isOfEarlierRecording }
 
     public init(lines: [Line], isUnsaved: Bool = true, speakers: [String]? = nil) {
         self.lines = lines

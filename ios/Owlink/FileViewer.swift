@@ -720,8 +720,8 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         showStrip(String(localized: "Recognizing text, page \(done + 1) of \(total)"))
     }
 
-    /// The strip with a spinner, `text` and Cancel (which cancels `recognition`).
-    private func showStrip(_ text: String) {
+    /// The strip with a spinner, `text` and Cancel (which cancels what runs).
+    func showStrip(_ text: String) {
         recognitionLabel.text = text
         guard recognitionStrip == nil else { return }
 
@@ -732,7 +732,9 @@ final class FileViewerController: UIViewController, QLPreviewControllerDataSourc
         let spinner = UIActivityIndicatorView(style: .medium)
         spinner.startAnimating()
         let cancel = UIButton(type: .system, primaryAction: UIAction(title: String(localized: "Cancel")) { [weak self] _ in
+            // Speaker Names shows the strip too, for Apple's speech model (hunt30-05). Only one of them runs.
             self?.recognition.cancel()
+            self?.speakerSearch.cancel()
         })
         cancel.accessibilityIdentifier = "viewer.ocr.cancel"
         cancel.setContentHuggingPriority(.required, for: .horizontal)
