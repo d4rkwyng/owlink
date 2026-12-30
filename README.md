@@ -122,7 +122,7 @@ link such as Open on GitHub.
 
 ## How Owlink is built
 
-Owlink is built with a combination of models (mostly Claude),
+Owlink is built with a combination of AI models,
 under d4rkwyng's direction, with review and tests before release.
 
 ## License
