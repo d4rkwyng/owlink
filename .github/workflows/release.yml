@@ -232,10 +232,6 @@ jobs:
           p12-password: ${{ secrets.CERT_P12_PASSWORD }}
 
       - name: Tests
-        # All 5,000 tests at once on a 3-core Mac made a test wait up to a minute for a thread, and time limits ran out
-        # (the 0.7.9 candidate builds). At most this many run together; an older toolchain ignores it.
-        env:
-          SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "32"
         run: Scripts/test.sh
 
       - name: Build, sign, notarize, staple
