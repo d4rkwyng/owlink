@@ -322,7 +322,7 @@ Details for both are under What it does below.
 - This document's Indent Using Spaces/Tabs and Tab Width are in the ⋯ menu (More › Indentation) and apply until the document is closed or reloaded.
 - Read-only CSV and TSV grid preview in the editor palette: pinned header, zoom, sortable columns (a third tap restores file order), VoiceOver sort state, and field navigation back into the text. Genetic variant files (`.vcf`, told from contact cards by their content) show in it too, without their `##` lines.
 - Read-only calendar (`.ics`) and contact card (`.vcf`) previews: month grids with event lists, repeating events worked out on the device, and no network requests.
-- HTML and SVG preview with the same eye as Markdown: page scripts and network access off, on white in every theme, a wide SVG scaled to fit and bigger with a pinch.
+- HTML and SVG preview with the same eye as Markdown (on an iPhone's bar before Find, which is in the ⋯ menu too): page scripts and network access off, on white in every theme, a wide SVG scaled to fit and bigger with a pinch.
 - Read-only email (`.eml`) preview: subject, people, date, the message (plain text first, its formatted version one tap away) and the attachments' names, with nothing loaded from the internet.
 - Opens and saves files from the Files app, iCloud Drive and other file
   providers (a document browser in each window). The encoding and line

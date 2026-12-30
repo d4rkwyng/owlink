@@ -838,8 +838,14 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             undoItem.visibilityPriority = .standard
             redoItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.standard.rawValue + 1)
             for i in [find, saveItem] { i.visibilityPriority = .high }
+            // HTML and SVG: the eye before Find, or an iPhone's bar has only
+            // Find and Edit and the picture is hard to find. Find is in the ••• menu too. Save (when shown) stays before it.
+            if document.language.language == .html, let eye = items.first(where: { $0.accessibilityIdentifier == "editor.preview" }) {
+                eye.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 1)
+                saveItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 2)
+            }
             // Edit / Done above all: the way out of read mode (iPhone's default).
-            editItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 1)
+            editItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 3)
         }
         // Undo and Redo first (leading), then Save, Find, Preview, and
         // Edit / Done at the trailing end.
