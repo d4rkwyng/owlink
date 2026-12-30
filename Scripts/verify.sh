@@ -196,6 +196,12 @@ ios_prepare() {
             rm -rf "$IOS_LOCK"
             continue
         fi
+        # Killed between mkdir and writing its pid: no one is left to remove it (tools-01).
+        if [ -z "$holder" ] && [ -n "$(find "$IOS_LOCK" -maxdepth 0 -mmin +2 2>/dev/null)" ]; then
+            echo "verify.sh: breaking stale iOS build cache lock (no pid for over 2 minutes)" >&2
+            rm -rf "$IOS_LOCK"
+            continue
+        fi
         if [ "$waited" -ge 1800 ]; then
             echo "verify.sh: gave up after 30 minutes waiting for the iOS build cache lock (held by pid ${holder:-unknown}): $IOS_LOCK" >&2
             exit 1

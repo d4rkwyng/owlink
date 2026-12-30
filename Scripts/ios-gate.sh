@@ -33,7 +33,7 @@
 # shuts down anything but a gate-* device it is about to boot fresh
 # (and, on exit, the gate-* devices this run booted),
 # never calls xcode-select, and writes each run to a
-# new /tmp/ios-gate-run-<time> folder (derived data: /tmp/ios-gate-dd).
+# new /tmp/ios-gate-run-<time> folder (derived data: this checkout's .dd/ios-gate).
 set -u
 
 DEV=/Applications/Xcode.app/Contents/Developer
@@ -41,7 +41,8 @@ export DEVELOPER_DIR=$DEV
 unset ANTHROPIC_API_KEY XAI_API_KEY
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT=$REPO/ios/Owlink.xcodeproj
-DD=/tmp/ios-gate-dd
+# Per checkout: in a shared folder, a second worktree's gate could test the first one's build.
+DD=$REPO/.dd/ios-gate
 RUN=/tmp/ios-gate-run-$(date +%Y%m%d-%H%M%S)
 # Every gate-* simulator this run boots is listed here, and the EXIT trap
 # shuts exactly those down again, also when the gate is killed or fails.
