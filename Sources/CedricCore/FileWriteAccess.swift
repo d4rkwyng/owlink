@@ -182,6 +182,10 @@ public enum DocumentWrite {
         /// The atomic save's last look before the rename (`nothingElseAt`)
         /// fails with these errors, one per attempt, before it really looks.
         public var preRenameStatErrors: [Int32] = []
+        /// Called between that look and the rename: what another program writes there is put back (`putInPlace`).
+        public var beforeRename: (@Sendable () -> Void)?
+        /// Treat the volume as one that can't exchange two files.
+        public var noSwap = false
         /// The atomic save (`replace`) writes this many bytes of the new
         /// file, calls `paused` with that count, then writes the rest: a
         /// crash check holds a save part way through and kills the app.
@@ -345,7 +349,11 @@ public enum DocumentWrite {
         // place meanwhile (EBUSY). Narrows the window to the rename itself.
         guard try nothingElseAt(name, in: dir, checked: checked, url: url, failing: faults?.preRenameStatErrors ?? [])
         else { throw writeError(EBUSY, url) }
-        guard renameat(dir, temp, dir, name) == 0 else { throw writeError(errno, url) }
+        faults?.beforeRename?()
+        var tempIsTheirs = false
+        defer { if tempIsTheirs { renamed = true } }
+        guard try putInPlace(temp, over: name, in: dir, checked: checked, url: url, canSwap: faults?.noSwap != true, tempIsTheirs: &tempIsTheirs)
+        else { throw writeError(EBUSY, url) }
         renamed = true
         // The new name on the disk too (the folder flushed after the
         // rename, through the same open folder, even one opened for search
@@ -360,6 +368,56 @@ public enum DocumentWrite {
         // after, it could be that of another program's edit made since. The
         // next check compares the bytes once, then knows the new one.
         return stamp(written, of: data)
+    }
+
+    /// Puts the new file `temp` at `name`, for good only if that takes the place of the file `checked` (`st_ino` 0: of
+    /// none). False, with everything as it was, when another program wrote or put a file there after the last look: a
+    /// plain rename threw that text away (dl-swap-01). So the two files change places first, and the one that comes out
+    /// is looked at before it is deleted. Its change time isn't compared: the exchange itself moves it.
+    /// A volume that can't exchange files gets the plain rename.
+    /// `tempIsTheirs`: `temp` now holds the other program's file and could not be put back, so it must stay.
+    static func putInPlace(_ temp: String, over name: String, in dir: Int32, checked: stat, url: URL, canSwap: Bool = true,
+                           tempIsTheirs: inout Bool) throws -> Bool {
+        func plain() throws -> Bool {
+            guard renameat(dir, temp, dir, name) == 0 else { throw writeError(errno, url) }
+            return true
+        }
+        guard canSwap else { return try plain() }
+        if checked.st_ino != 0 {
+            if renameatx_np(dir, temp, dir, name, UInt32(RENAME_SWAP)) == 0 {
+                func putBack() {
+                    if renameatx_np(dir, temp, dir, name, UInt32(RENAME_SWAP)) != 0 { tempIsTheirs = true }
+                }
+                var old = stat()
+                guard fstatat(dir, temp, &old, AT_SYMLINK_NOFOLLOW) == 0 else {
+                    let code = errno
+                    if code == ENOENT { return true }
+                    putBack()
+                    throw writeError(code, url)
+                }
+                let ours: Bool
+                switch old.st_mode & S_IFMT {
+                case S_IFREG:
+                    ours = old.st_ino == checked.st_ino && old.st_dev == checked.st_dev && old.st_size == checked.st_size
+                        && old.st_mtimespec.tv_sec == checked.st_mtimespec.tv_sec && old.st_mtimespec.tv_nsec == checked.st_mtimespec.tv_nsec
+                case S_IFLNK, S_IFDIR: ours = false
+                default: ours = true   // a FIFO or a socket holds no text (`nothingElseAt`)
+                }
+                guard ours else { putBack(); return false }
+                if unlinkat(dir, temp, 0) != 0, errno != ENOENT {
+                    // It may not be deleted, so it may not be replaced either: a plain rename fails the same way.
+                    let code = errno
+                    putBack()
+                    throw writeError(code, url)
+                }
+                return true
+            }
+            guard errno == ENOENT else { return try plain() }
+        }
+        // Nothing is there: only if that is still so.
+        if renameatx_np(dir, temp, dir, name, UInt32(RENAME_EXCL)) == 0 { return true }
+        if errno == EEXIST, try !nothingElseAt(name, in: dir, checked: checked, url: url) { return false }
+        return try plain()
     }
 
     /// The replaced file's creation date, and that it is hidden or left out
