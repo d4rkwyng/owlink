@@ -264,6 +264,7 @@ enum DevChecks {
         case "git": gitCheck(app)
         case "replaceinfiles": replaceInFilesCheck(app)
         case "folder": folderCheck(app)
+        case "tabwidths": tabWidthsCheck(app)
         case "multicaret": multiCaretCheck(app)
         case "statuszoom": statusZoomCheck(app)
         case "folding": foldingCheck(app)
