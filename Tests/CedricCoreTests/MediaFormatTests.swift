@@ -9,7 +9,14 @@ import Testing
 
     /// An Ogg file's first page: a 27-byte header, one length, then the codec's name.
     static func ogg(_ codec: [UInt8]) -> [UInt8] {
-        Array("OggS".utf8) + [0, 2] + [UInt8](repeating: 0, count: 20) + [1, 30] + codec + [0, 0]
+        // Step by step: Swift 6.1 takes too long over one long sum.
+        var page = Array("OggS".utf8)
+        page += [0, 2]
+        page += [UInt8](repeating: 0, count: 20)
+        page += [1, 30]
+        page += codec
+        page += [0, 0]
+        return page
     }
 
     @Test func mediaByItsSignatureWhateverTheName() {
@@ -71,7 +78,8 @@ import Testing
         #expect(DocumentKind.detect(prefix: Array("%PDF-1.7".utf8), fileName: "a.mp3") == .pdf)
         // Containers Apple's player can't open stay as they were: Ogg with
         // FLAC, Theora or Speex, whatever its name.
-        for codec in [[0x7F] + Array("FLAC".utf8), [0x80] + Array("theora".utf8), Array("Speex   ".utf8)] {
+        let others: [[UInt8]] = [Array("\u{7F}FLAC".utf8), [0x80] + Array("theora".utf8), Array("Speex   ".utf8)]
+        for codec in others {
             #expect(DocumentKind.detect(prefix: Self.ogg(codec), fileName: "a.ogg") == .text)
         }
         #expect(DocumentKind.detect(prefix: Array("OggS is a pattern, and this is prose".utf8), fileName: "a.ogg") == .text)
