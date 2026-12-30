@@ -173,7 +173,7 @@ private struct SessionRecord: DocumentRecordStorage {
 
     static func record(_ window: String) -> LastOpenDocument? {
         if let known = records[window] { return known }
-        guard let session = UIApplication.shared.openSessions.first(where: { $0.persistentIdentifier == window }) else { return nil }
+        guard let session = OpenDocuments.session(window) else { return nil }
         return record(session)
     }
 
@@ -206,7 +206,9 @@ private struct SessionRecord: DocumentRecordStorage {
 
     /// Windows closed for good.
     static func discarded(_ sessions: Set<UISceneSession>) {
-        for session in sessions { records.removeValue(forKey: session.persistentIdentifier)?.endAccess() }
+        // iOS 26.0 can name a window that is on screen (OpenDocuments.session).
+        let connected = Set(UIApplication.shared.connectedScenes.map(\.session.persistentIdentifier))
+        for session in sessions where !connected.contains(session.persistentIdentifier) { records.removeValue(forKey: session.persistentIdentifier)?.endAccess() }
     }
 
     /// What a window that connects reopens.
