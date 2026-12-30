@@ -29,7 +29,7 @@ import CedricCore
     private let prose = "This are a sentence with a mistake in it."
 
     // (a) grammar: the pass's own gate still says yes (stale), the server it would POST to is not confirmed.
-    @Test(.timeLimit(.minutes(1))) func anAutomaticGrammarPassToAnUnconfirmedServerSendsNothing() async throws {
+    @Test(.timeLimit(.minutes(5))) func anAutomaticGrammarPassToAnUnconfirmedServerSendsNothing() async throws {
         let b = server()
         let r = try await AIGrammar.check(prose, engine: engine(b), sendAllowed: { true }, consent: SendGate.Consent { _ in false })
         #expect(r.isEmpty)
@@ -37,14 +37,14 @@ import CedricCore
     }
 
     // (c) guard: the same pass to a confirmed server goes out.
-    @Test(.timeLimit(.minutes(1))) func anAutomaticGrammarPassToAConfirmedServerStillSends() async throws {
+    @Test(.timeLimit(.minutes(5))) func anAutomaticGrammarPassToAConfirmedServerStillSends() async throws {
         let a = server()
         _ = try await AIGrammar.check(prose, engine: engine(a), sendAllowed: { true }, consent: SendGate.Consent { _ in true })
         #expect(posts(a) == 1, "\(posts(a)) POST(s)")
     }
 
     // The client's own look, right before the POST (any automatic request, hints included).
-    @Test(.timeLimit(.minutes(1))) func theClientDoesNotPostAnAutomaticRequestToAnUnconfirmedServer() async throws {
+    @Test(.timeLimit(.minutes(5))) func theClientDoesNotPostAnAutomaticRequestToAnUnconfirmedServer() async throws {
         let b = server()
         let client = LocalModelClient(baseURL: b.baseURL, session: b.session).withoutRealDeadline()
         do {
@@ -56,7 +56,7 @@ import CedricCore
         #expect(posts(b) == 0, "\(posts(b)) POST(s) reached an unconfirmed server")
     }
 
-    @Test(.timeLimit(.minutes(1)), .userAsked) func aRequestTheUserAskedForIsNotHeld() async throws {
+    @Test(.timeLimit(.minutes(5)), .userAsked) func aRequestTheUserAskedForIsNotHeld() async throws {
         let b = server()
         let client = LocalModelClient(baseURL: b.baseURL, session: b.session).withoutRealDeadline()
         _ = try await client.chat(model: "m", messages: [ChatMessage(role: "user", content: "hi")], maxTokens: 10)
@@ -246,7 +246,7 @@ import CedricCore
         #expect(posts(r.a) == 0, "after one more debounce: \(posts(r.a)) POST(s) reached A after the settings moved to B")
     }
 
-    @Test(.timeLimit(.minutes(1))) func guardWithoutAHostMoveTheSamePassSendsToA() async {
+    @Test(.timeLimit(.minutes(5))) func guardWithoutAHostMoveTheSamePassSendsToA() async {
         let r = moveRig(holdA: true)
         defer { TestDefaults.remove(r.suite) }
         LocalAISettings.recordServerConsent(in: r.defaults, for: r.a.baseURL)

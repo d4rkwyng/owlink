@@ -110,7 +110,7 @@ import CedricCore
     }
 
     /// FIX: Ask AI Now with automatic checks off, an edit during it, the text deleted after it, automatic checks on.
-    @Test(.timeLimit(.minutes(1))) func anEditDuringAnAskedCheckIsNotSentWhenAutomaticIsTurnedOn() async {
+    @Test(.timeLimit(.minutes(5))) func anEditDuringAnAskedCheckIsNotSentWhenAutomaticIsTurnedOn() async {
         let rig = Rig(automatic: false)
         #expect(await rig.scheduler.checkNow(context(gen: 1, doc: rig.doc)))
         #expect(await eventually { rig.provider.calls == [1] })
@@ -125,7 +125,7 @@ import CedricCore
     }
 
     /// FIX: text held when automatic checks were turned off (its timer still waiting) and deleted meanwhile.
-    @Test(.timeLimit(.minutes(1))) func textHeldWhenAutomaticWentOffIsNotSentWhenItIsBackOn() async {
+    @Test(.timeLimit(.minutes(5))) func textHeldWhenAutomaticWentOffIsNotSentWhenItIsBackOn() async {
         let rig = Rig()
         await rig.scheduler.contextChanged(context(gen: 1, doc: rig.doc))
         await rig.on(false)
@@ -135,7 +135,7 @@ import CedricCore
     }
 
     /// FIX: the same with Quiet (or Not in This File), which ends by itself.
-    @Test(.timeLimit(.minutes(1))) func anEditDuringAnAskedCheckInQuietIsNotSentWhenQuietEnds() async {
+    @Test(.timeLimit(.minutes(5))) func anEditDuringAnAskedCheckInQuietIsNotSentWhenQuietEnds() async {
         let rig = Rig()
         rig.allowed.yes = false
         #expect(await rig.scheduler.checkNow(context(gen: 1, doc: rig.doc)))

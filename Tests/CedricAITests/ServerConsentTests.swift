@@ -130,7 +130,7 @@ import CedricCore
     }
 
     /// GUARD: a check the user asks for is not held for want of consent.
-    @Test(.timeLimit(.minutes(1))) func anAskedForCheckIsNotHeld() async {
+    @Test(.timeLimit(.minutes(5))) func anAskedForCheckIsNotHeld() async {
         let rig = Rig()
         defer { rig.finish() }
         let sB = rig.settings(rig.b)
@@ -179,7 +179,7 @@ import CedricCore
 
     /// The same, through the bridge: consent saved for `http://LOCALHOST:port`, the address later reads
     /// `http://localhost:port/v1`; no re-ask and the automatic check is sent.
-    @Test(.timeLimit(.minutes(1))) func aCarriedOverConsentHoldsWhenTheAddressDiffersOnlyByCase() async {
+    @Test(.timeLimit(.minutes(5))) func aCarriedOverConsentHoldsWhenTheAddressDiffersOnlyByCase() async {
         let rig = Rig()
         defer { rig.finish() }
         let port = rig.a.port

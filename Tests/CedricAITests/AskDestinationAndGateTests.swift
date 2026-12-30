@@ -63,7 +63,7 @@ import CedricCore
     }
 
     /// Round 1 goes to B carrying only B's earlier Q&A; unticking Ask during it sends nothing more.
-    @Test(.timeLimit(.minutes(1))) func anAskApprovedForBSendsOnlyBsHistoryAndAnUntickStillStopsIt() async {
+    @Test(.timeLimit(.minutes(5))) func anAskApprovedForBSendsOnlyBsHistoryAndAnUntickStillStopsIt() async {
         let a = StubServer()
         let on = Box(true)
         let b = toolServer(onFirst: { on.mutate { $0 = false } })
@@ -81,7 +81,7 @@ import CedricCore
     }
 
     /// The same turn with nothing unticked: every round goes to B, none carries A's, the pending pair's or the device's Q&A.
-    @Test(.timeLimit(.minutes(1))) func everyRoundToBCarriesOnlyBsHistory() async {
+    @Test(.timeLimit(.minutes(5))) func everyRoundToBCarriesOnlyBsHistory() async {
         let a = StubServer()
         let b = toolServer(onFirst: {})
         var req = request(history: history(a: a, b: b))

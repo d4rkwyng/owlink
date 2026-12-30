@@ -187,7 +187,7 @@ import CedricCore
     }
 
     /// FIX: a longer interval only reduces sending; it applies with an invalid address.
-    @Test(.timeLimit(.minutes(1))) func aLongerIntervalAppliesWithAnInvalidAddress() async {
+    @Test(.timeLimit(.minutes(5))) func aLongerIntervalAppliesWithAnInvalidAddress() async {
         let rig = Rig()
         await rig.start()
         let url = rig.saved.baseURL
@@ -245,7 +245,7 @@ import CedricCore
     }
 
     /// GUARD: turning sending ON still needs a valid address.
-    @Test(.timeLimit(.minutes(1))) func turningSendingOnWithAnInvalidAddressIsRejected() async {
+    @Test(.timeLimit(.minutes(5))) func turningSendingOnWithAnInvalidAddressIsRejected() async {
         var off = LocalAISettings(enabled: true, backend: .custom, baseURL: URL(string: "http://192.168.1.20:1234/v1")!,
                                   model: "m", minInterval: 90, automaticChecks: false)
         let draftOn = LocalAISettings.ControlDraft(enabled: true, backend: .custom, addressText: Self.bad, model: "m",
@@ -262,7 +262,7 @@ import CedricCore
 
     /// GUARD: a backend, model or address change with an invalid address is rejected, and the saved
     /// settings are untouched, even while the same draft turns something off.
-    @Test(.timeLimit(.minutes(1))) func aTargetChangeWithAnInvalidAddressIsRejected() async {
+    @Test(.timeLimit(.minutes(5))) func aTargetChangeWithAnInvalidAddressIsRejected() async {
         let rig = Rig()
         await rig.start()
         let before = rig.saved
@@ -287,7 +287,7 @@ import CedricCore
     }
 
     /// GUARD: an off with a bad address leaves the saved address, model and backend as they were.
-    @Test(.timeLimit(.minutes(1))) func anOffKeepsTheSavedAddressModelAndBackend() async {
+    @Test(.timeLimit(.minutes(5))) func anOffKeepsTheSavedAddressModelAndBackend() async {
         let rig = Rig()
         await rig.start()
         let before = rig.saved

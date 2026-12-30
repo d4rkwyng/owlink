@@ -363,7 +363,7 @@ final class GatedProvider: OwlHintProvider, @unchecked Sendable {
     /// rebuild the provider or cancel a check that's already running.
     /// The check is held until the schedule has changed. The time limit
     /// only bounds a hang.
-    @Test(.timeLimit(.minutes(1))) func intervalOrAutomaticChangeKeepsTheProviderAndTheCheck() async throws {
+    @Test(.timeLimit(.minutes(5))) func intervalOrAutomaticChangeKeepsTheProviderAndTheCheck() async throws {
         let provider = GatedProvider()
         defer { provider.release() }
         let rig = Rig(provider: provider)

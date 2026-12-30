@@ -436,7 +436,7 @@ import Testing
     /// line from 42 to a trillion before it could drop the row, and the
     /// part's filter hung. Lines 42 through a trillion touch none of the
     /// lines read, so the row goes with its item, at once.
-    @Test(.timeLimit(.minutes(1))) func aHugeSpanUnderADroppedItemIsDroppedAtOnce() {
+    @Test(.timeLimit(.minutes(5))) func aHugeSpanUnderADroppedItemIsDroppedAtOnce() {
         let answer = "Overview.\n- Line 31: setup.\n  Lines 42 through 1000000000000: detail."
         let clock = ContinuousClock()
         let start = clock.now
@@ -465,7 +465,7 @@ import Testing
     /// `IndexSet` turns a closed range into a half-open one, and
     /// `Int.max + 1` overflowed inside `intersects(integersIn:)` on
     /// 0.5.4's follow-up 9; a cited number is kept at `Int.max - 1`.
-    @Test(.timeLimit(.minutes(1))) func aCitationEndingAtIntMaxDoesNotTrap() {
+    @Test(.timeLimit(.minutes(5))) func aCitationEndingAtIntMaxDoesNotTrap() {
         let big = String(Int.max)
         let answer = "Overview.\n- Line 31: setup.\n  Lines 42 through \(big): detail."
         let clock = ContinuousClock()

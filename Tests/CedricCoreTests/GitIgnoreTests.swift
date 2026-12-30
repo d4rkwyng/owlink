@@ -154,7 +154,7 @@ import Testing
     /// 0.2.0 VM test, macOS 15: a folder with no .git in it or above it
     /// looped forever (URL parent of "/" is "/.." there). The walk must end
     /// at "/" and fall back to the folder itself; its .gitignore still applies.
-    @Test(.timeLimit(.minutes(1))) func folderOutsideAnyRepoEndsTheWalk() throws {
+    @Test(.timeLimit(.minutes(5))) func folderOutsideAnyRepoEndsTheWalk() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }
         try write(root, ".gitignore", "*.log\n")

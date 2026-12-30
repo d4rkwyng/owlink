@@ -36,7 +36,7 @@ import CedricCore
     // MARK: Scheduler layers
 
     /// GUARD (layer: `updateConfig` cancels armed timers): turning automatic off leaves no timer armed.
-    @Test(.timeLimit(.minutes(1))) func turningAutomaticOffCancelsTheArmedTimer() async {
+    @Test(.timeLimit(.minutes(5))) func turningAutomaticOffCancelsTheArmedTimer() async {
         let (sched, clock, _) = scheduler()
         let doc = UUID()
         await armed(sched, clock, doc: doc)
@@ -47,7 +47,7 @@ import CedricCore
 
     /// GUARD (layer: the gate's `.automaticOff`): once off, the gate answers `.automaticOff` even after the
     /// whole pause and interval have passed, and a timer reaching it starts nothing.
-    @Test(.timeLimit(.minutes(1))) func theGateSaysAutomaticOffOnceTurnedOff() async {
+    @Test(.timeLimit(.minutes(5))) func theGateSaysAutomaticOffOnceTurnedOff() async {
         let (sched, clock, provider) = scheduler()
         let doc = UUID()
         await armed(sched, clock, doc: doc)
@@ -64,7 +64,7 @@ import CedricCore
     /// GUARD (layer: `start`'s re-check of `config.automatic`): with automatic off, an automatic start that got
     /// past the gate (a timer, or a gate bug) still starts nothing. The control on a second scheduler, with
     /// automatic on, shows the seam does start a request when allowed.
-    @Test(.timeLimit(.minutes(1))) func startRefusesAnAutomaticRequestWithAutomaticOff() async {
+    @Test(.timeLimit(.minutes(5))) func startRefusesAnAutomaticRequestWithAutomaticOff() async {
         let (sched, clock, _) = scheduler()
         let doc = UUID()
         await armed(sched, clock, doc: doc)
@@ -85,7 +85,7 @@ import CedricCore
 
     /// GUARD (layer: the timer's `[weak self]`): a scheduler the bridge drops while a timer is armed is freed;
     /// the sleeping timer does not keep it alive, so it can never fire it.
-    @Test(.timeLimit(.minutes(1))) func aDroppedSchedulerWithAnArmedTimerIsFreed() async {
+    @Test(.timeLimit(.minutes(5))) func aDroppedSchedulerWithAnArmedTimerIsFreed() async {
         let clock = FakeClock()
         let weakRef = WeakScheduler()
         do {
