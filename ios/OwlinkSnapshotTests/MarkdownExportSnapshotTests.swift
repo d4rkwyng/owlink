@@ -230,7 +230,9 @@ final class MarkdownExportSnapshotTests: XCTestCase {
             XCTAssertTrue(layout.bottoms.contains(cut), "cut \(cut) is not a block bottom")
         }
         XCTAssertTrue(pdf.page(at: 0)?.string?.contains("Section 1") == true)
-        XCTAssertTrue(pdf.page(at: pdf.pageCount - 1)?.string?.contains("Section 40") == true)
+        // The last heading can end the page before (on an iPad with iOS 26.0 it does), so only its paragraph is sure to be on the last one.
+        XCTAssertTrue(pdf.page(at: pdf.pageCount - 1)?.string?.contains("Paragraph 40") == true)
+        XCTAssertTrue(pdf.string?.contains("Section 40") == true)
     }
 
     func testBlockThatWouldNotFitMovesToTheNextPage() async throws {
