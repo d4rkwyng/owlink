@@ -285,6 +285,25 @@ final class OwlinkUITests: XCTestCase {
         field.typeText("hoot")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'of'")).firstMatch.waitForExistence(timeout: 5))
     }
+
+    /// A file with a preview shows the eye on an iPhone's bar itself, beside
+    /// Edit, not only in the ••• menu; Find is in that menu then.
+    func testTheEyeIsOnTheIPhonesBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "an iPad's bar has room for every button")
+        let app = launch("README.md", fresh: true)
+        _ = editor(app)
+        let eye = app.navigationBars.buttons["editor.preview"], edit = app.navigationBars.buttons["editor.edit"]
+        let there = eye.waitForExistence(timeout: 5)
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "eye-bar"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertTrue(there && eye.isHittable, "no eye on the iPhone's bar")
+        XCTAssertTrue(edit.exists && edit.isHittable, "no Edit on the iPhone's bar")
+        eye.tap()
+        XCTAssertTrue(app.webViews["editor.previewWeb"].waitForExistence(timeout: 10), "the eye didn't open the preview")
+    }
+
     /// A file opens read-only on an iPhone: Edit, then Done, is on the bar
     /// itself at every text size, also before iOS 27, where the bar's
     /// buttons have no priorities (iOS 26 moved Edit to the end of the •••

@@ -91,19 +91,27 @@ final class HTMLPreviewIOSTests: XCTestCase {
     }
 
     /// On an iPhone the bar has room for two buttons: the eye is one of them
-    /// for HTML and SVG (Find is in the ••• menu too), and Edit still comes first.
+    /// for every file with a preview (Find is in the ••• menu too), and Edit
+    /// still comes first. A file without a preview keeps Find there.
     func testTheEyeStaysOnAnIPhonesBar() throws {
         guard #available(iOS 27.0, *) else { throw XCTSkip("no bar priorities before iOS 27") }
         EditorViewController.barPrioritiesOverrideForTests = true
         defer { EditorViewController.barPrioritiesOverrideForTests = nil }
-        for ext in ["html", "svg", "md"] {
+        for ext in ["html", "svg", "md", "csv", "tsv", "ics", "vcf", "eml", "txt", "swift"] {
             let e = try editor("text", ext: ext, size: CGSize(width: 402, height: 874))
             let items = (e.navigationItem.rightBarButtonItems ?? []) + e.navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
                 + (e.navigationItem.pinnedTrailingGroup?.barButtonItems ?? [])
             func priority(_ id: String) throws -> Int { try XCTUnwrap(items.first { $0.accessibilityIdentifier == id }, "\(ext): \(id)").visibilityPriority.rawValue }
-            let eye = try priority("editor.preview"), find = try priority("editor.find"), edit = try priority("editor.edit")
-            XCTAssertEqual(eye > find, ext != "md", ext)
-            XCTAssertGreaterThan(edit, eye, ext)
+            let find = try priority("editor.find"), edit = try priority("editor.edit")
+            XCTAssertGreaterThan(edit, find, ext)
+            if e.document.language.language.hasPreview {
+                let eye = try priority("editor.preview")
+                XCTAssertGreaterThan(eye, find, ext)
+                XCTAssertGreaterThan(edit, eye, ext)
+            } else {
+                XCTAssertTrue(["txt", "swift"].contains(ext), ext)
+                XCTAssertFalse(items.contains { $0.accessibilityIdentifier == "editor.preview" }, ext)
+            }
         }
     }
 
