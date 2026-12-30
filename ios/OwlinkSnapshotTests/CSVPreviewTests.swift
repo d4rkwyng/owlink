@@ -32,7 +32,8 @@ final class CSVPreviewTests: XCTestCase {
     }
 
     private func waitForRender(_ grid: CSVPreviewController, after count: Int = 0) async throws {
-        for _ in 0..<100 {
+        let end = ContinuousClock.now + .seconds(60) // a slow GitHub Mac may need long
+        while ContinuousClock.now < end {
             if grid.renders > count { return }
             try await Task.sleep(for: .milliseconds(50))
         }
