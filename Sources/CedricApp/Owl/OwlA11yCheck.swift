@@ -221,25 +221,26 @@ enum OwlA11yCheck {
                 // which moves the focus itself. The loop is left as the app
                 // built it: recalculating it here hid that the cards were
                 // never in it.
-                @MainActor func walk(back: Bool) -> (reached: [NSResponder], seen: [String]) {
+                @MainActor func walk(back: Bool) -> (reached: [NSResponder], seen: [String], question: Bool) {
                     p.makeFirstResponder(chat.input)
-                    var reached: [NSResponder] = [], seen: [String] = []
+                    var reached: [NSResponder] = [], seen: [String] = [], question = false
                     for _ in 0..<40 {
                         OwlCheck.key(p, back ? "\u{19}" : "\t", code: 48, back ? [.shift] : [])
                         guard let r = p.firstResponder else { break }
                         reached.append(r)
                         seen.append(name(r))
+                        if r === chat.input.currentEditor() { question = true }
                     }
-                    return (reached, seen)
+                    return (reached, seen, question)
                 }
                 @MainActor func walkBoth(_ wanted: [NSButton], _ when: String) {
                     for back in [false, true] {
                         let w = walk(back: back)
                         let missed = wanted.filter { b in !w.reached.contains { $0 === b } }
                         check(missed.isEmpty, "\(back ? "Shift-Tab" : "Tab") reaches every card button\(when) (missed: \(missed.map(\.title)))")
-                        // On the window itself nothing shows the focus and Space does nothing (astra-876).
-                        check(!w.reached.contains { $0 === p }, "\(back ? "Shift-Tab" : "Tab") never stops on the panel itself\(when)")
-                        check(w.reached.contains { $0 === chat.input.currentEditor() || $0 === chat.input }, "\(back ? "Shift-Tab" : "Tab") comes back to the question\(when)")
+                        // Neither shows the focus nor does anything with Space (astra-876).
+                        check(!w.reached.contains { $0 === p || $0 is NSScroller }, "\(back ? "Shift-Tab" : "Tab") never stops on the panel itself or a scroll bar\(when)")
+                        check(w.question, "\(back ? "Shift-Tab" : "Tab") comes back to the question\(when)")
                         print("owlcheck: walk\(when), \(back ? "back" : "forward"): \(w.seen)"); fflush(stdout)
                     }
                 }

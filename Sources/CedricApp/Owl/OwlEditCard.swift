@@ -105,6 +105,7 @@ final class OwlEditCard: NSStackView {
         scroll.hasVerticalScroller = true
         scroll.scrollerStyle = .overlay
         scroll.autohidesScrollers = true
+        scroll.keepScrollersOutOfTabLoop()
         scroll.borderType = .bezelBorder
         scroll.translatesAutoresizingMaskIntoConstraints = false
         diffHeight = scroll.heightAnchor.constraint(equalToConstant: collapsedHeight)
@@ -338,4 +339,13 @@ final class OwlCardButton: NSButton {
 final class OwlCardDiffView: NSTextView {
     override func insertTab(_ sender: Any?) { window?.selectNextKeyView(sender) }
     override func insertBacktab(_ sender: Any?) { window?.selectPreviousKeyView(sender) }
+}
+
+extension NSScrollView {
+    /// A scroll bar in the Tab loop is a stop that shows no focus and does
+    /// nothing with Space (astra-876). The text beside it scrolls by key.
+    func keepScrollersOutOfTabLoop() {
+        verticalScroller?.refusesFirstResponder = true
+        horizontalScroller?.refusesFirstResponder = true
+    }
 }

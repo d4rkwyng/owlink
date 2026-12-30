@@ -353,6 +353,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         let tScroll = NSScrollView()
         tScroll.documentView = transcript
         tScroll.hasVerticalScroller = true
+        tScroll.keepScrollersOutOfTabLoop()
         tScroll.borderType = .bezelBorder
         tScroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         tScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
@@ -373,6 +374,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         ])
         cardsScroll.documentView = flipped
         cardsScroll.hasVerticalScroller = true
+        cardsScroll.keepScrollersOutOfTabLoop()
         cardsScroll.drawsBackground = false
         flipped.widthAnchor.constraint(equalTo: cardsScroll.contentView.widthAnchor).isActive = true
         cardsHeight = cardsScroll.heightAnchor.constraint(equalToConstant: 0)
