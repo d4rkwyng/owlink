@@ -6,7 +6,7 @@
 
 <p align="center">
   A fast, simple, native text editor for the Mac.<br>
-  With Cedric the owl as an optional, offline AI helper.
+  With Cedric the owl as an optional helper that works offline by default.
 </p>
 
 Owlink is for quick work on files, in the spirit of Notepad++: open, edit,
@@ -60,7 +60,8 @@ Needs macOS 14 or later, on Apple silicon or Intel.
   and can be git's editor (`cedric -w`).
 - **Cedric the owl** (off by default): one hint at a time, an offline
   check of scripts for risky commands, and Ask Cedric on a local model.
-  Private and opt-in.
+  Private and opt-in. Online AI is possible with your own key, but it's off
+  by default and not recommended.
 
 Everything else is in the [manual](docs/MANUAL.md).
 
@@ -107,9 +108,10 @@ lookup code through a release build with the check switches, not the shipped bin
 
 ## Privacy
 
-Owlink has no accounts or analytics, and Cedric runs on your Mac unless
-you set up an online AI service for him with your own key. On
-first launch it asks whether to check for updates automatically; if you say
+Owlink has no accounts or analytics, and Cedric works offline by default.
+Online AI is optional, off by default and not recommended: if you set up a
+service with your own key, what you ask Cedric and the text it is about go
+to that service. On first launch it asks whether to check for updates automatically; if you say
 yes, it checks about once a day (from `owlink.app`; only signed updates are
 accepted, and it asks before installing one). Change that any time in
 Settings › General › Automatically check for updates. Otherwise it uses the

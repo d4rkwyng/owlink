@@ -579,6 +579,11 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             self?.textWillChange(ranges)
             self?.bookmarksWillChange(ranges, strings)
         }
+        // A script may have made the file writable while this window stayed in front.
+        textView.keyWhileLocked = { [weak self] in
+            guard let self, self.fileBlocksTyping else { return }
+            self.recheckWriteAccess()
+        }
         scrollView.contentView.postsBoundsChangedNotifications = true
         textView.onHeading = { [weak self, weak pane] end in
             guard let self, let pane else { return }

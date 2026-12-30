@@ -9,7 +9,8 @@ import Foundation
 ///
 /// An allowlist rebuild, not a strip list: the Markdown renderer's HTML is
 /// tokenized and re-emitted from a fixed tag set, with no attribute but
-/// `a href` and `img src`, and every text run re-escaped. Whatever the
+/// `a href`, `img src` and code's `font color` (from `codeColors`, never the
+/// author's), and every text run re-escaped. Whatever the
 /// tokenizer misreads can only turn markup into text or drop it; it cannot
 /// put an attribute or tag of the author's into the output.
 ///
@@ -58,6 +59,11 @@ public enum RichCopyHTML {
                                        "td", "a", "hr", "img"]
     /// Dropped with everything inside them.
     static let dropWithContents: Set<String> = ["script", "style", "template", "noscript", "title", "head"]
+
+    /// The renderer's class for a piece of code to its color, `#rrggbb`: the light theme's, as in an exported page.
+    static let codeColors: [String: String] = Dictionary(uniqueKeysWithValues: TokenKind.allCases.filter { $0 != .plain }.map {
+        ("tk-\($0)", String(format: "#%06x", EditorPalettes.light.color(for: $0)))
+    })
 
     // MARK: URLs
 
@@ -124,6 +130,25 @@ public enum RichCopyHTML {
         var out: [UInt8] = []
         /// Bytes of local pictures still allowed in the page; nil: they stay `file:` URLs.
         var imageBudget: Int?
+        /// Inside a `<pre>`; and its spans still open: whether each was given a color.
+        private var inPre = false
+        private var spans: [Bool] = []
+
+        /// The renderer's own spans in a code block become its colors; any other span is dropped.
+        private mutating func span(_ kind: String?) {
+            guard inPre else { return }
+            let color = kind.flatMap { RichCopyHTML.codeColors[$0] }
+            if let color { emit("<font color=\"\(color)\">") }
+            spans.append(color != nil)
+        }
+
+        private mutating func endSpan() { if spans.popLast() == true { emit("</font>") } }
+
+        /// A block of code begins or ends: a color never reaches past it.
+        private mutating func pre(_ opens: Bool) {
+            while !spans.isEmpty { endSpan() }
+            inPre = opens
+        }
 
         /// `src` for the page: with a budget, a local picture's own bytes, or nil.
         mutating func pageSource(_ src: String) -> String? {
@@ -213,6 +238,7 @@ public enum RichCopyHTML {
                 j += 1
                 var hex = false
                 if j < b.endIndex, b[j] == 0x78 || b[j] == 0x58 { hex = true; j += 1 }
+                while j + 1 < b.endIndex, b[j] == 0x30, isAlnum(b[j + 1]) { j += 1 }   // leading zeros
                 while j < b.endIndex, n < 8, hex ? (isAlnum(b[j]) && (b[j] <= 0x39 || lower(b[j]) <= 0x66)) : (b[j] >= 0x30 && b[j] <= 0x39) { j += 1; n += 1 }
             } else {
                 while j < b.endIndex, n < 32, isAlnum(b[j]) { j += 1; n += 1 }
@@ -246,12 +272,24 @@ public enum RichCopyHTML {
                 guard let (attrs, end) = Self.attributes(b, j) else { i = n; textStart = n; break }   // unterminated tag: dropped to the end
                 i = end
                 textStart = i
+                if name == "span" {
+                    if closing { endSpan() } else { span(attrs["class"]) }
+                    continue
+                }
+                if name == "pre" { pre(!closing) }
                 if closing {
                     if Self.allowedEnd(name) { emit("</\(name)>") }
                     continue
                 }
                 if RichCopyHTML.dropWithContents.contains(name) {
-                    i = Self.skipElement(b, from: i, name: name)
+                    i = Self.skipElement(b, from: i, name: name).end
+                    textStart = i
+                    continue
+                }
+                if name == "textarea" {                              // its markup is its text
+                    let inner = Self.skipElement(b, from: i, name: name)
+                    text(b[i..<inner.contents])
+                    i = inner.end
                     textStart = i
                     continue
                 }
@@ -267,13 +305,15 @@ public enum RichCopyHTML {
                     if let local = attrs["src"].flatMap(imageSource), let src = pageSource(local) {
                         emit("<img src=\"\(Markdown.escape(src))\">")
                     } else if let alt = attrs["alt"], !alt.isEmpty {
-                        text(ArraySlice(Array(alt.utf8)))            // the picture is gone; its words stay
+                        // The picture is gone; its words stay. Already decoded: an `&` in them is just that.
+                        text(ArraySlice(Array(alt.replacingOccurrences(of: "&", with: "&amp;").utf8)))
                     }
                 case "br", "hr": emit("<\(name)>")
                 default: emit("<\(name)>")
                 }
             }
             flush(n, &self)
+            pre(false)
         }
 
         static let aliases = ["del": "s", "strike": "s", "ins": "u"]
@@ -299,25 +339,39 @@ public enum RichCopyHTML {
             return min(j + 1, n)
         }
 
-        /// The end of an element whose contents are dropped: just past the
-        /// `>` of the next `</name`, or the end of the input.
-        static func skipElement(_ b: [UInt8], from: Int, name: String) -> Int {
+        /// An element whose contents aren't read as markup: where they end, and just past the
+        /// `>` of the next `</name`, or the end of the input. A template's contents are
+        /// markup all the same: templates and comments inside it are passed over.
+        static func skipElement(_ b: [UInt8], from: Int, name: String) -> (contents: Int, end: Int) {
             let n = b.count
             let want = Array(name.utf8)
+            let nests = name == "template"
+            var depth = 1
+            /// Just past `name` at `at`, if a tag's name there is exactly that.
+            func named(_ at: Int) -> Int? {
+                let after = at + want.count
+                guard after <= n, zip(want, b[at..<after]).allSatisfy({ $0 == lower($1) }) else { return nil }
+                return after >= n || isSpace(b[after]) || b[after] == 0x2F || b[after] == 0x3E ? after : nil
+            }
             var j = from
             while j + 1 < n {
-                if b[j] == 0x3C, b[j + 1] == 0x2F, j + 2 + want.count <= n,
-                   zip(want, b[(j + 2)..<(j + 2 + want.count)]).allSatisfy({ $0 == lower($1) }) {
-                    let after = j + 2 + want.count
-                    if after >= n || isSpace(b[after]) || b[after] == 0x2F || b[after] == 0x3E {
+                guard b[j] == 0x3C else { j += 1; continue }
+                if b[j + 1] == 0x2F, let after = named(j + 2) {
+                    depth -= 1
+                    if depth == 0 {
                         var k = after
                         while k < n, b[k] != 0x3E { k += 1 }
-                        return min(k + 1, n)
+                        return (j, min(k + 1, n))
                     }
+                } else if nests, b[j + 1] == 0x21 {
+                    j = skipMarkup(b, j)
+                    continue
+                } else if nests, named(j + 1) != nil {
+                    depth += 1
                 }
                 j += 1
             }
-            return n
+            return (n, n)
         }
 
         /// The attributes of a tag from just after its name, read as HTML's
@@ -378,7 +432,7 @@ public enum RichCopyHTML {
             while let amp = rest.firstIndex(of: "&") {
                 out += rest[..<amp]
                 rest = rest[amp...]
-                if let m = rest.prefixMatch(of: #/&#([xX][0-9a-fA-F]{1,8}|[0-9]{1,8});?/#) {
+                if let m = rest.prefixMatch(of: #/&#([xX]0*[0-9a-fA-F]{1,8}|0*[0-9]{1,8});?/#) {
                     let t = m.1
                     let v = t.hasPrefix("x") || t.hasPrefix("X") ? UInt32(t.dropFirst(), radix: 16) : UInt32(t)
                     if let v, let u = Unicode.Scalar(v), v != 0 { out.unicodeScalars.append(u) }

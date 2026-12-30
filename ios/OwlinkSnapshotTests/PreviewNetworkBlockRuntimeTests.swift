@@ -299,18 +299,26 @@ final class PreviewNetworkBlockRuntimeTests: XCTestCase {
         let refresh = Self.hardCases.indices.filter { Self.hardCases[$0].name == "refresh" }
         let together = Self.hardCases.indices.filter { !alone.contains($0) && !refresh.contains($0) }
         try await loadRaw(p, page(together.map(hardCase).joined(separator: "\n")))
-        if p.allowNetwork {
-            // A busy Mac may take longer than the usual wait; the test says what is missing.
-            let end = Date().addingTimeInterval(20)
-            while Date() < end, together.contains(where: { server.hits("/c\($0)") == 0 && !Self.neverFetched.contains(Self.hardCases[$0].name) }) {
-                try await Task.sleep(nanoseconds: 100_000_000)
-            }
+        try await waitForHits(together, p)
+        for n in alone {
+            try await loadRaw(p, page(hardCase(n)))
+            try await waitForHits([n], p)
         }
-        for n in alone { try await loadRaw(p, page(hardCase(n))) }
         // Last, and not waited for by its probe: it leaves the page.
         for n in refresh {
             p.web.loadHTMLString(page(hardCase(n)), baseURL: nil)
             try await settle()
+            try await waitForHits([n], p)
+        }
+    }
+
+    /// With the network on, until these cases are fetched: a busy Mac may take longer than the usual wait. After
+    /// 20 seconds the test goes on and says what is missing.
+    private func waitForHits(_ cases: [Int], _ p: PreviewController) async throws {
+        guard p.allowNetwork else { return }
+        let end = Date().addingTimeInterval(20)
+        while Date() < end, cases.contains(where: { server.hits("/c\($0)") == 0 && !Self.neverFetched.contains(Self.hardCases[$0].name) }) {
+            try await Task.sleep(nanoseconds: 100_000_000)
         }
     }
 
