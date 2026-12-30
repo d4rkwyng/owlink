@@ -13,6 +13,17 @@ import Testing
         #expect(html.contains(PreviewHTML.hex(EditorPalettes.dracula.background)))
     }
 
+    @Test func anSVGIsToldByItsFirstTag() {
+        for s in ["<svg/>", "<svg xmlns=\"http://www.w3.org/2000/svg\">", "\u{FEFF}<?xml version=\"1.0\"?>\n<!-- a > b -->\r\n<SVG\nwidth=\"1\">",
+                  "<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<svg>",
+                  "<!DOCTYPE svg [\n<!ENTITY a \"b\">\n<!ENTITY c \"d\">\n]>\n<svg>"] {
+            #expect(PreviewHTML.isSVG(s), "\(s)")
+        }
+        for s in ["", "<", "<svg", "<svgx>", "<!-- <svg>", "<!DOCTYPE", "<?xml", "<!doctype html><html><svg>", "<p><svg></p>", "text <svg>"] {
+            #expect(!PreviewHTML.isSVG(s), "\(s)")
+        }
+    }
+
     @Test func noCSPWhenNil() {
         let html = PreviewHTML.page(body: "", palette: EditorPalettes.light, csp: nil)
         #expect(!html.contains("Content-Security-Policy"))

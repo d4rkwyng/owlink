@@ -6,7 +6,8 @@ import CedricCore
 /// that zooms the editor, and with the preview docked the editor's status
 /// items stay under the editor column, a split editor's two panes too
 /// (0.3.0). CSV / TSV: the Preview eye just before the language pull-down
-/// ("CSV / TSV"), hidden for every other language; off at first; a click,
+/// ("CSV / TSV"), also for HTML and SVG, hidden for a language without a
+/// preview and for Markdown; off at first; a click,
 /// VoiceOver's press, ⌥⌘P, Detach, Attach and closing the detached window
 /// all keep it in step; label, value and tooltip; both themes.
 @MainActor
@@ -91,13 +92,15 @@ extension DevChecks {
                 expect(abs(bar.itemsFrame.maxX - bar.bounds.maxX) < 1, "preview closed: back to the full width", "\(bar.itemsFrame)")
                 Settings.shared.fontSize = start
                 expect(bar.previewButton.isHidden, "Markdown: no status-bar eye (its Context Bar has one)")
-                // Hidden for every other language; shown for CSV / TSV only.
+                // Hidden for a language without a preview (and Markdown); shown for CSV / TSV and HTML.
                 let other = app.open(write("other.txt", "plain\n"))!
                 sized(other)
-                for l in [Language.plain, .html, .swift, .json, .markdown] {
+                for l in [Language.plain, .swift, .json, .markdown] {
                     other.setLanguage(l)
                     expect(other.statusBar.previewButton.isHidden, "\(l.rawValue): no status-bar eye")
                 }
+                other.setLanguage(.html)
+                expect(!other.statusBar.previewButton.isHidden, "a tab switched to HTML shows the eye")
                 other.setLanguage(.csv)
                 expect(!other.statusBar.previewButton.isHidden, "a tab switched to CSV / TSV shows the eye")
                 other.setLanguage(.swift)
@@ -202,6 +205,7 @@ extension DevChecks {
             },
         ]
         steps += steps3
+        steps += pictureEyeSteps(app)
         // astra-883: both side panels open leave the counts little room.
         var narrow: EditorWindowController!
         steps.append(sync {
@@ -222,6 +226,54 @@ extension DevChecks {
             steps.append(snapshot("statuszoom-counts-\(Int(column)).png"))
         }
         run(steps)
+    }
+
+    /// SVG and HTML files, in the dark theme: the text opens alone, and the
+    /// eye shows the picture or page on white (a black drawing on the
+    /// editor's dark color can't be seen), whole, and back to the text.
+    private static func pictureEyeSteps(_ app: AppDelegate) -> [Step] {
+        let svg = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1600\" height=\"1600\" viewBox=\"0 0 16 16\">\n"
+            + "  <circle cx=\"8\" cy=\"8\" r=\"6\"/>\n  <circle cx=\"6\" cy=\"7\" r=\"1.5\" fill=\"#fff\"/>\n  <circle cx=\"10\" cy=\"7\" r=\"1.5\" fill=\"#fff\"/>\n</svg>\n"
+        let html = "<!doctype html>\n<title>Trip</title>\n<h1>Lantern Ridge</h1>\n<p>Bring a lamp.</p>\n"
+        var steps: [Step] = []
+        for (name, text, selector) in [("eye.svg", svg, "svg circle"), ("eye.html", html, "h1")] {
+            steps += [
+                sync {
+                    TypingCheck.apply(TypingCheck.ThemeCase(name: "dark", theme: .dark, system: nil))
+                    let t = app.open(write(name, text))!
+                    sized(t)
+                    focus(t)
+                    t.window?.layoutIfNeeded()
+                    expect(!t.previewVisible, "\(name): the text opens first")
+                    expectCSVEye(t, on: false, name)
+                    let eye = t.statusBar.previewButton
+                    if eye.isHidden { key("p", [.command, .option]) } else { click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY)) }
+                    expectCSVEye(t, on: true, "\(name), after a click")
+                },
+                { next in DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { next() } },
+                { next in
+                    guard let t = namedTab(app, name) else { next(); return }
+                    previewJS(t, "(e => e ? [e.getBoundingClientRect().width > 0, document.documentElement.scrollWidth <= innerWidth].join() : 'none')(document.querySelector('\(selector)'))") { v in
+                        expect((v as? String)?.hasPrefix("true") == true, "\(name): the preview draws it", "\(v ?? "nil")")
+                        expect(v as? String == "true,true", "\(name): whole, nothing off the side", "\(v ?? "nil")")
+                        expect(t.preview?.webView.value(forKey: "drawsBackground") as? Bool == true, "\(name): on white in the dark theme")
+                        expect(t.preview?.allowJavaScript == false && t.preview?.allowNetwork == false, "\(name): scripts and network off")
+                        next()
+                    }
+                },
+                snapshot("statusbar-\(name.replacingOccurrences(of: ".", with: "-")).png"),
+                sync {
+                    guard let t = namedTab(app, name) else { return }
+                    let eye = t.statusBar.previewButton
+                    if !eye.isHidden { click(eye, at: NSPoint(x: eye.bounds.midX, y: eye.bounds.midY)) }
+                    expectCSVEye(t, on: false, "\(name), second click")
+                    expect(t.text == text && !t.doc.isDirty, "\(name): the text is untouched")
+                    t.doc.markSaved()
+                    t.window?.performClose(nil)
+                },
+            ]
+        }
+        return steps
     }
 
     private static func namedTab(_ app: AppDelegate, _ name: String) -> EditorWindowController? {

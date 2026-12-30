@@ -358,7 +358,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
 
     /// Renders the open document. Away from it (a linked page), only the
     /// stored copy changes: the reader stays where they are.
-    /// `language`: a calendar, contacts file or email is drawn as its CardPreview.
+    /// `language`: a calendar, contacts file or email is drawn as its CardPreview, HTML (and SVG) as it is.
     func show(markdown: String, language: Language = .markdown, palette: EditorPalette) {
         loadViewIfNeeded()
         // A calendar opens at the first month with something to come, once.
@@ -371,7 +371,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
     }
 
     private static func source(_ text: String, _ language: Language) -> Source {
-        language.hasCardPreview ? .cards(text, language) : .markdown(text)
+        language.hasCardPreview ? .cards(text, language) : language == .html ? .html(text) : .markdown(text)
     }
 
     /// Rebuilds the current page through the checked local render path.
@@ -416,6 +416,8 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let vault = self.vault
         let scope = PreviewFiles.LinkScope(folder: folder, openedRoot: opened, vaultRoot: vault?.root)
         linkScope = scope
+        // A page that was allowed scripts or the network doesn't stay behind one that isn't.
+        if case .markdown = source {} else { retireTrustedPage() }
         // The front matter block as the reader left it on the page now
         // (a tap opens or closes it), kept for this render and the next.
         generation += 1
@@ -483,7 +485,16 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         web.isHidden = false
         csvPalette = palette
         let gen = generation
-        web.backgroundColor = UIColor(hex: palette.background)
+        var isHTML = false, isMarkdown = false
+        switch source {
+        case .html: isHTML = true
+        case .markdown: isMarkdown = true
+        case .cards: break
+        }
+        // An HTML page or SVG that sets no background is drawn on white, as
+        // in a browser: its black text or lines can't be seen on a dark theme's color.
+        web.isOpaque = isHTML
+        web.backgroundColor = isHTML ? .white : UIColor(hex: palette.background)
         let folder = scope.folder, opened = scope.openedRoot
         let baseURL = folder.flatMap(PreviewFolder.pageURL(for:))
         let cachedAccess = folderAccess?.key == accessKey ? folderAccess?.readable : nil
@@ -491,20 +502,24 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         let hint = "<p class=\"preview-hint\"><a href=\"\(Self.grantURL)\">" + Markdown.escape(String(localized: "Open the folder to see its images")) + "</a></p>\n"
         // Only this document's own page, only when asked for, only with the files bundled.
         let rich = drawDiagramsAndMath && isHome && PreviewRichAssets.available
-        let js = allowJavaScript, network = allowNetwork
+        // Allow JavaScript and Allow Network are Markdown's (the menu offers them for no other kind).
+        let js = allowJavaScript && isMarkdown, network = allowNetwork && isMarkdown
+        let zoom = userZoom
         let dark = palette.isDark
         let encoding = documentEncoding
         queue.async { [weak self] in
             // Warm the vault's name index here, off the main thread, so the
             // page's bare-name images don't build it on first request.
             vault?.prepareIndex()
-            var body: String
+            var body: String, pictureStyle = ""
             switch source {
             case .markdown(let markdown):
                 var options = Markdown.Options.preview(vault: vault, frontMatterExpanded: frontMatterExpanded)
                 options.math = rich
                 body = Markdown.render(markdown, options: options)
-            case .html(let html): body = html
+            case .html(let html):
+                body = html
+                if PreviewHTML.isSVG(html) { pictureStyle = PreviewHTML.pictureStyle(zoom: zoom) + "\n" }
             case .cards(let text, let language): body = CardPreview.body(text, language: language, encoding: encoding)
             }
             if !js {
@@ -540,7 +555,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
                 page = PreviewHTML.page(body: body, palette: palette, csp: Self.csp, viewport: true, extraStyles: CardPreview.styles(palette))
             case .html:
                 needs = []
-                page = Self.htmlPage(body)
+                page = Self.htmlPage(pictureStyle + body)
             }
             DispatchQueue.main.async {
                 guard let self, gen == self.generation else { return }
@@ -856,6 +871,7 @@ final class PreviewController: UIViewController, WKNavigationDelegate, WKUIDeleg
         guard web.pageZoom != z else { return }
         let f = keepingPlace && loaded ? liveFraction : nil
         web.pageZoom = z
+        web.evaluateJavaScript(PreviewHTML.pictureZoomScript(userZoom), in: nil, in: .defaultClient)
         if let f {
             DispatchQueue.main.async { [weak self] in self?.place(f) }
         }
