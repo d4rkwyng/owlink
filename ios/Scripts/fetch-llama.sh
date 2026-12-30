@@ -10,11 +10,12 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(cd "$here/.." && pwd)"
 dest="$here/Vendor/llama.xcframework/ios-arm64"
-[[ -f "$dest/llama.framework/llama" ]] && exit 0
-
 url=$(sed -n 's/.*url: "\(https:\/\/github.com\/ggml-org\/llama.cpp[^"]*\)".*/\1/p' "$repo/Package.swift")
 sum=$(sed -n '/llama-b[0-9]*-xcframework.zip/,/checksum/ s/.*checksum: "\([0-9a-f]*\)".*/\1/p' "$repo/Package.swift")
 [[ -n "$url" && ${#sum} -eq 64 ]] || { echo "error: llama URL/checksum not found in Package.swift" >&2; exit 1; }
+# Which zip the framework came from: another pin in Package.swift needs its own (astra-94).
+stamp="$dest/llama.framework.sha256"
+[[ -f "$dest/llama.framework/llama" && -f "$stamp" && "$(<"$stamp")" == "$sum" ]] && exit 0
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/owlink-llama.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
@@ -33,6 +34,7 @@ unzip -q "$zip" '*/ios-arm64/llama.framework/*' -d "$work/x"
 src="$(find "$work/x" -type d -path '*ios-arm64/llama.framework' | head -1)"
 [[ -n "$src" ]] || { echo "error: no ios-arm64 slice in the zip" >&2; exit 1; }
 mkdir -p "$dest"
-rm -rf "$dest/llama.framework"
+rm -rf "$dest/llama.framework" "$stamp"
 cp -R "$src" "$dest/llama.framework"
+print -r -- "$sum" > "$stamp"
 echo "llama.framework (ios-arm64) -> $dest"

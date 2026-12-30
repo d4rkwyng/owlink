@@ -42,6 +42,7 @@ perf-gate-check.sh
 launch-gate-check.sh
 release-zip-check.sh
 gate-tests-check.sh
+fetch-llama-check.sh
 updates-check.sh
 crash-check.sh|--self-test-paths
 preview-copy-check.sh

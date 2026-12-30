@@ -322,10 +322,30 @@ public struct LocalAISettings: Codable, Sendable, Equatable {
     public static func change<R>(_ shown: inout LocalAISettings, in defaults: UserDefaults,
                                  load: (UserDefaults) -> LocalAISettings, _ edit: (inout LocalAISettings) -> R) -> R {
         var saved = load(defaults)
+        let wereOn = saved.automaticChecks
         let result = edit(&saved)
-        saved.save(to: defaults)
+        saved.saveKeepingHeldChecks(to: defaults, turnedOff: wereOn && !saved.automaticChecks)
         shown = saved
         return result
+    }
+
+    /// Saves what a Settings window shows. Automatic checks that wait for the notice are shown as off
+    /// (`applyingServerAutomaticAcknowledgement`), so saving them as shown turned them off for good: Confirm in the
+    /// notice then had nothing left to turn on (astra-577). They stay saved as on while the same server still waits
+    /// for its first answer. Nothing is sent on its own before Confirm either way.
+    /// `turnedOff`: they were shown as on and the user turned them off, which is always saved.
+    public func saveKeepingHeldChecks(to defaults: UserDefaults, turnedOff: Bool = false) {
+        var kept = self
+        if !turnedOff, !automaticChecks, backend.usesServer {
+            let before = Self.load(from: defaults, defaultBackend: .builtIn)
+            let server = LocalEndpointPolicy.destinationKey(baseURL)
+            if before.automaticChecks, before.backend == backend, LocalEndpointPolicy.destinationKey(before.baseURL) == server,
+               !Self.hasServerConsent(for: baseURL, in: defaults),
+               !(defaults.stringArray(forKey: Self.reconsentPromptShownDestinationsKey) ?? []).contains(server) {
+                kept.automaticChecks = true
+            }
+        }
+        kept.save(to: defaults)
     }
 
     public func save(to defaults: UserDefaults = .standard, logins: any ServerLoginStore = ServerLogins.current) {

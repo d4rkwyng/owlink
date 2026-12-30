@@ -285,10 +285,34 @@ public final class OwlCoordinator {
         let end = clock().addingTimeInterval(seconds)
         automaticSend.setQuiet(until: end)
         defaults.set(SavedQuiet(end: end, length: seconds, deadline: uptime() + seconds, bootSession: bootSession).dictionary, forKey: Self.quietKey)
+        watchQuiet()
     }
     public func endQuiet() {
         automaticSend.setQuiet(until: nil)
         defaults.removeObject(forKey: Self.quietKey)
+        quietTimer?.cancel()
+        quietTimer = nil
+    }
+
+    /// Called when Quiet's time is up, not when the user ends it (`endQuiet`). The app then ends it the same way,
+    /// so open documents are checked again without waiting for an edit (astra-584).
+    public var onQuietEnd: (@MainActor () -> Void)? { didSet { watchQuiet() } }
+    private var quietTimer: DispatchWorkItem?
+
+    private func watchQuiet() {
+        quietTimer?.cancel()
+        quietTimer = nil
+        guard onQuietEnd != nil, let left = automaticSend.quietRemaining else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Early (the clock was set since): wait for the rest.
+                if self.isQuiet { self.watchQuiet() } else { self.quietTimer = nil; self.onQuietEnd?() }
+            }
+        }
+        quietTimer = item
+        // The wall clock goes on while the Mac sleeps, as Quiet does.
+        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(left, 0.05), execute: item)
     }
 
     // MARK: Asking

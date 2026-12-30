@@ -193,7 +193,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     private weak var tab: EditorWindowController?
     let panel: NSPanel
     let scopePopup = NSPopUpButton()
-    let transcript = NSTextView()
+    let transcript: NSTextView = TranscriptView()
     let input = NSTextField()
     private(set) var sendButton: NSButton!
     private(set) var stopButton: NSButton!
@@ -345,6 +345,7 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
         transcript.setAccessibilityLabel(String(localized: "Conversation"))
         // "Section notes" under a whole-document answer opens and closes.
         transcript.delegate = self
+        (transcript as? TranscriptView)?.onReturn = { [weak self] in self?.toggleNotesAtCaret() ?? false }
         // The model's text never becomes a link on its own.
         transcript.isAutomaticLinkDetectionEnabled = false
         transcript.isAutomaticDataDetectionEnabled = false
@@ -738,6 +739,8 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             ? String(localized: "Cedric is writing")
             : String(localized: "Conversation"))
         storage.setAttributedString(all)
+        transcript.setAccessibilityHelp(h.contains { !$0.sections.isEmpty }
+            ? String(localized: "Press Return to show or hide the section notes.") : nil)
         transcript.scrollToEndOfDocument(nil)
     }
 
@@ -748,6 +751,30 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
     func toggleSectionNotes(_ index: Int) {
         if expandedSections.contains(index) { expandedSections.remove(index) } else { expandedSections.insert(index) }
         render()
+        // `render` shows the end, as for a new answer: go back to the notes that were opened or closed.
+        guard let link = notesLinks().last(where: { $0.index == index }) else { return }
+        transcript.setSelectedRange(NSRange(location: link.range.location, length: 0))
+        transcript.scrollRangeToVisible(link.range)
+    }
+
+    /// The "Section notes" lines in the transcript, top to bottom.
+    private func notesLinks() -> [(index: Int, range: NSRange)] {
+        guard let storage = transcript.textStorage else { return [] }
+        var out: [(index: Int, range: NSRange)] = []
+        storage.enumerateAttribute(.link, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let url = value as? URL, url.scheme == Self.sectionsLinkScheme, let i = url.host.flatMap(Int.init) else { return }
+            out.append((i, range))
+        }
+        return out
+    }
+
+    /// Return or Space in the transcript: the notes on the caret's line, else the last answer's. A link in a text
+    /// that can't be edited is out of the keyboard's reach (astra-724).
+    private func toggleNotesAtCaret() -> Bool {
+        let links = notesLinks(), caret = transcript.selectedRange().location
+        guard let link = links.first(where: { NSLocationInRange(caret, $0.range) }) ?? links.last else { return false }
+        toggleSectionNotes(link.index)
+        return true
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -1871,5 +1898,16 @@ private final class AskPanel: NSPanel {
             return document.validateMenuItem(item)
         }
         return super.validateMenuItem(item)
+    }
+}
+
+/// The conversation. Return and Space open and close the section notes.
+private final class TranscriptView: NSTextView {
+    var onReturn: (() -> Bool)?
+
+    override func keyDown(with event: NSEvent) {
+        let plain = event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+        if plain, [36, 49, 76].contains(event.keyCode), onReturn?() == true { return }
+        super.keyDown(with: event)
     }
 }

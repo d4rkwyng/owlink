@@ -49,6 +49,7 @@ final class OwlHub {
             let seconds = n.userInfo?["seconds"] as? Int ?? Int(BuiltInWatchdog.seconds)
             MainActor.assumeIsolated { OwlHub.shared.builtInModelUnhealthy(seconds: seconds) }
         }
+        coordinator.onQuietEnd = { [weak self] in self?.endQuiet() }
         ai.isQuiet = { [send = coordinator.automaticSend] in send.isQuiet() }
         coordinator.automaticSend.setGrammarProseOn { Settings.checkGrammarNow }
         ai.onThinking = { [weak self] id, on in self?.tab(for: id)?.owl?.setThinking(on) }

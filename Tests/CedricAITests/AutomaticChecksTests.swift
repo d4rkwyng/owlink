@@ -188,6 +188,67 @@ import CedricCore
         #expect(loaded.automaticChecks, "the check is no longer held off")
     }
 
+    /// FIX (astra-577): another setting saved while the notice waits doesn't turn the checks off for good.
+    @Test func aSettingSavedWhileTheNoticeWaitsKeepsTheChecks() {
+        let (d, suite) = upgradedDefaults()
+        defer { TestDefaults.remove(suite) }
+        func shown() -> LocalAISettings {
+            let s = LocalAISettings.load(from: d)
+            return s.applyingServerAutomaticAcknowledgement(LocalAISettings.hasServerConsent(for: s.baseURL, in: d))
+        }
+        // iPhone and iPad.
+        var window = shown()
+        LocalAISettings.change(&window, in: d, load: { _ in shown() }) { $0.minInterval = 300 }
+        #expect(!window.automaticChecks, "still shown as off")
+        #expect(LocalAISettings.reconsentPromptNeeded(in: d), "the notice is still due")
+        // The Mac.
+        var mac = shown()
+        mac.model = "other"
+        mac.saveKeepingHeldChecks(to: d)
+        #expect(!shown().automaticChecks, "nothing is sent before Confirm")
+        LocalAISettings.recordServerConsent(in: d)   // Confirm
+        #expect(shown().automaticChecks && shown().minInterval == 300 && shown().model == "other")
+        // Once allowed, off is off.
+        mac = shown()
+        mac.automaticChecks = false
+        mac.saveKeepingHeldChecks(to: d)
+        #expect(!LocalAISettings.load(from: d).automaticChecks)
+    }
+
+    /// GUARD: checks shown as on for a server not confirmed yet (its address was just changed) can be turned off.
+    @Test func checksTurnedOffByTheUserStayOff() {
+        for mac in [true, false] {
+            let (d, suite) = upgradedDefaults()
+            defer { TestDefaults.remove(suite) }
+            var s = LocalAISettings.load(from: d)
+            if mac {
+                s.automaticChecks = false
+                s.saveKeepingHeldChecks(to: d, turnedOff: true)
+            } else {
+                LocalAISettings.change(&s, in: d, load: { LocalAISettings.load(from: $0) }) { $0.automaticChecks = false }
+            }
+            #expect(!LocalAISettings.load(from: d).automaticChecks)
+        }
+    }
+
+    /// GUARD: Not now stays, and another server doesn't take the setting over.
+    @Test func heldChecksStayWithTheirServerAndEndWithNotNow() {
+        let (d, suite) = upgradedDefaults()
+        defer { TestDefaults.remove(suite) }
+        var other = LocalAISettings.load(from: d)
+        other.automaticChecks = false
+        other.selectBackend(.lmStudio)
+        other.saveKeepingHeldChecks(to: d)
+        #expect(!LocalAISettings.load(from: d).automaticChecks)
+        let (d2, suite2) = upgradedDefaults()
+        defer { TestDefaults.remove(suite2) }
+        LocalAISettings.declineReconsent(in: d2)
+        var s = LocalAISettings.load(from: d2)
+        s.minInterval = 300
+        s.saveKeepingHeldChecks(to: d2)
+        #expect(!LocalAISettings.load(from: d2).automaticChecks)
+    }
+
     @Test func freshInstallNeverSeesThePrompt() {
         let (d, suite) = TestDefaults.make("cedric-ai-test-")
         defer { TestDefaults.remove(suite) }

@@ -1958,7 +1958,7 @@ git's editor, and `file:line:col`.
 starts it). The command keeps the name `cedric`. Link it onto your PATH:
 
 ```sh
-ln -s "/Applications/Owlink.app/Contents/Resources/cedric" /usr/local/bin/cedric
+ln -sf "/Applications/Owlink.app/Contents/Resources/cedric" /usr/local/bin/cedric
 cedric notes.md                 # open (a missing file opens as a new tab that saves there)
 cedric src/main.c:120           # open at line 120 (also: cedric +120 src/main.c)
 cedric src/main.c:120:7         # line 120, column 7 (grep -n / compiler output works too)

@@ -67,6 +67,28 @@ final class WindowDocumentsTests: XCTestCase {
         XCTAssertNil(session.userInfo[LastOpenDocument.bookmarkKey])
     }
 
+    /// FIX (iOS 26.0): a file opened as the app starts, before the browser's view is in its window, was kept for no
+    /// window: it didn't come back, and another window could open the same file a second time.
+    func testAFileOpenedBeforeTheBrowserIsInItsWindowIsKeptForThatWindow() throws {
+        let session = Session(), window = "starting window", last = LastOpenDocument.shared, lastBefore = last.storedPath
+        WindowDocuments.useForTests(session, window: window)
+        let url = try file("start.md")
+        defer {
+            WindowDocuments.useForTests(nil, window: window)
+            for w in [window, "main"] { OpenDocuments.registry.removeAll(window: w) }
+            last.forget()
+            if let lastBefore { last.remember(URL(fileURLWithPath: lastBefore)) }
+        }
+        let browser = DocumentBrowserViewController(sessionID: window)
+        XCTAssertNil(browser.viewIfLoaded?.window)
+        browser.presentDocument(at: url)
+        let end = Date().addingTimeInterval(20)
+        while !OpenDocuments.isOpen(url.standardizedFileURL.path), Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(OpenDocuments.registry.owner(ofPath: url.standardizedFileURL.path), window, "another window wouldn't know it is open here")
+        XCTAssertNotNil(session.userInfo[LastOpenDocument.pathKey], "the window would come back without it")
+    }
+
     /// A draft from a crash is offered once every window is done, by the browser that shows.
     func testTheRecoveryOfferWaitsForEveryWindow() {
         let a = DocumentBrowserViewController(), b = DocumentBrowserViewController()

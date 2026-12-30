@@ -34,6 +34,24 @@ import CedricCore
         #expect(again.automaticSend.allowed())
     }
 
+    /// FIX (astra-584): the app is told when the time is up, also for a Quiet from before a relaunch, and only then.
+    @Test func theEndOfQuietIsReported() async throws {
+        let c = OwlCoordinator(registry: OwlProviderRegistry(), defaults: suite.defaults)
+        var ends = 0
+        c.onQuietEnd = { ends += 1 }
+        c.quiet(for: 0.2)
+        c.endQuiet()
+        c.quiet(for: 3600)
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(ends == 0 && c.isQuiet, "ended by the user, and begun again")
+        c.quiet(for: 1)
+        let again = OwlCoordinator(registry: OwlProviderRegistry(), defaults: suite.defaults)
+        again.onQuietEnd = { ends += 1 }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while ends < 2, .now < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(ends == 2 && !c.isQuiet && !again.isQuiet)
+    }
+
     /// GUARD: Resume Hints ends the saved one too.
     @Test func endingQuietIsKeptOverARelaunch() {
         let first = launch()
