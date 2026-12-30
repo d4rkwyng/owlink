@@ -8,45 +8,44 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+## [0.8.0] - 2026-12-30
+
 ### Added
-- **Transcripts beside the player:** Transcribe to Text now shows the words at the left of the player on Mac and iPad. On the Mac, click a time to go there. Save… writes a text file, and Owlink asks before an unsaved transcript is closed.
-- **Speaker names:** Above a transcript, Speaker Names labels each line with who says it, on Mac, iPhone and iPad. Click a name to change it everywhere in the transcript. The first time, Owlink asks before it downloads the 22 MB model; the recording stays on your device. It can mix up similar voices, and leaves very short lines unlabeled.
-- **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed like other audio. On a Mac this needs macOS 15.4 or later.
-- **File details:** Beside an audio file you see its title, artist and album, codec, sample rate, channels and bit rate. Videos, images and 3D models have details too: codecs and frame rate, the camera and its settings, or the size and triangles. **View › Hide File Details** hides them. On iPad it is in the ••• menu.
-- **Help:** Privacy Policy opens Owlink's privacy page, on the Mac, iPad and iPhone.
+- **Transcripts beside the player:** Transcribe to Text shows the words at the left of an audio or video file. On the Mac, click a time to go there. Save… writes a text file, and Owlink asks before you close a transcript you haven't saved. It works on your device and needs macOS 26 or later on Apple silicon.
+- **Speaker names:** Above a transcript, Speaker Names labels each line with who says it, such as Speaker 1. Click a name to change it everywhere in the transcript. The first time, Owlink asks before it downloads a 22 MB model; your recording isn't sent anywhere. It can mix up similar voices, and it leaves very short lines unlabeled.
+- **Ogg audio:** `.ogg`, `.oga` and `.opus` files (Vorbis and Opus) play, and can be transcribed. On a Mac this needs macOS 15.4 or later.
+- **File details:** Audio, video, images and 3D models show their details at the left, such as the codec, the artist, the camera or the number of triangles. **View › Hide File Details** hides them.
+- **Help:** Privacy Policy opens Owlink's privacy page.
 
 ### Changed
-- **About Owlink:** The line about Cedric is shorter.
+- **About Owlink:** It credits the makers of the speaker models, and the line about Cedric is shorter.
 
-### Fixed
-- **Recovery after a crash (iPhone and iPad):** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose. The question comes back if another message was in its way.
-- **Mixed line endings (iPhone and iPad):** In a file that mixes Windows and Unix line endings, Undo, Redo and typing in Japanese, Chinese or another language with an input method no longer change the line endings of other lines.
-- **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
-- **Windows (iPad):** A second window can't open a file that another one already has open, even when iPadOS 26.0 wrongly reports that window as closed.
-- **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
-- **Tabs (Mac):** With the folder sidebar open, switching tabs no longer makes the window wider or a preview wider each time, and the sidebar stays at the left edge beside a picture, PDF or 3D model. A PDF also keeps its page.
-- **Test Connection:** With the built-in engine, it tries the model you chose. Before, it always tried the automatic one.
+### Fixed on the Mac
+- **Tabs:** With the folder sidebar open, switching tabs no longer makes the window or a preview wider each time. The sidebar stays in place, and a PDF keeps its page.
+- **Saving:** A saved file keeps its creation date, and a hidden file stays hidden.
+- **Read-only files:** A file that becomes writable while its window stays in front unlocks as soon as you type.
+- **Open on GitHub:** It is only offered for GitHub's own addresses and servers named github.
+- **Cedric AI Settings:** Apple Intelligence can be chosen as soon as it is ready. Changing the engine goes back to the automatic model, so the old engine's model no longer stays chosen.
+- **Quiet for 1 Hour:** When the hour is up, Cedric looks at your open documents again by himself.
+- **Keyboard and VoiceOver:** Return presses the focused button in Cedric's bubble, Tab skips the scroll bars in Ask Cedric, and section notes open with Return or Space. VoiceOver says the result of Test Connection, and when a model's download ends.
+
+### Fixed everywhere
+- **PDF export:** A heading no longer ends a page alone; it goes to the next page with its text.
+- **Copy as Rich Text:** Code blocks keep their colors again.
 - **Cedric's checks of code:** Some real problems the AI found, such as `=` where `==` was meant, were thrown away because of how it described them. They show now.
-- **Ask Cedric (iPhone and iPad):** While it reads a long file with one very long line, it no longer says the rest was not reviewed. It names only the line that is too long, as on the Mac.
-- **Cedric's proposals:** They read better, such as “Proposed fix by the patch.” instead of “Proposed fix: by the patch.”
-- **Open on GitHub (Mac):** Only offered for GitHub's own addresses and servers named github, not for any address with the word in it.
-- **Saving (Mac):** A saved file keeps its creation date, and a hidden file stays hidden. Before, each save and Replace in Files made “Date Created” the time of the save.
-- **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.
-- **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
-- **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
-- **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.
-- **Cedric AI Settings (Mac):** Apple Intelligence can be chosen as soon as it is ready, without reopening Settings.
-- **Status line (iPad):** It ends before the window's resize handle.
-- **VoiceOver (Mac):** Cedric AI Settings says the result of Test Connection, and when a model's download finishes or fails.
-- **Cedric AI Settings (Mac):** Changing the engine goes back to the automatic model. Before, the old engine's model could stay chosen, and the new one couldn't find it.
-- **Read-only files (Mac):** A file that becomes writable while its window stays in front unlocks as soon as you type. Before, you had to switch windows first.
-- **Copy as Rich Text:** Code blocks keep their colors again. HTML inside a text field stays text, a template inside another stays hidden, and a missing picture's words keep a written-out `&lt;`.
-- **Cedric's status line:** A file too large for automatic checks no longer says they are waiting for you to allow the server.
-- **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
+- **Asking Cedric about a long document:** Typing and scrolling no longer pause while he gets it ready.
+- **Test Connection:** With the built-in engine, it tries the model you chose, not the automatic one.
 - **Automatic checks with your own server:** Changing another Cedric AI setting while the notice about them waits no longer turns them off for good.
-- **Quiet for 1 Hour (Mac):** When the hour is up, Cedric looks at open documents again by himself. Before, he waited for an edit or a scroll.
-- **Ask Cedric by keyboard (Mac):** Tab no longer stops on the scroll bars beside a proposed change. Return presses the focused button in Cedric's bubble, as Space does.
-- **Ask Cedric's section notes (Mac):** Return or Space in the conversation shows and hides them, and their heading stays in view. Before, only a click did, and the conversation jumped to its end.
+- **Check Script for Risks and proposed changes:** The wording is easier to read.
+
+### Fixed on iPhone and iPad
+- **Recovery after a crash:** You can't type in a file while Owlink asks whether to restore its unsaved text, so nothing replaces that text before you choose.
+- **Mixed line endings:** Undo, Redo and typing with an input method no longer change the line endings of other lines.
+- **Large files:** A file of 16 MB or more that opens as Owlink starts no longer gets stuck while it is read.
+- **Windows (iPad):** A second window can't open a file that another one already has open.
+- **PDF export (iPad):** The last column of a very wide table is no longer cut off.
+- **Cedric and tables:** Cedric's bubble shows the whole explanation where there is room. A sorted CSV column keeps its whole heading, and the last rows scroll clear of Cedric.
+- **Ask Cedric:** In a long file with one very long line, he names only that line as too long to read.
 
 ## [0.7.9] - 2026-12-29
 
