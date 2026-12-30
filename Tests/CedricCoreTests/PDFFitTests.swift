@@ -11,6 +11,8 @@ import Testing
             let fit = try #require(source.range(of: "\\(PDFFit.script)"), "\(file)")
             let measure = try #require(source.range(of: "documentElement.scrollHeight"))
             #expect(fit.lowerBound < measure.lowerBound)
+            // And both keep a heading with its text (ios-pdf-heading-01).
+            #expect(source.contains("\\(PageBreaks.blocksScript)") && source.contains("PageBreaks.keepingHeadings("), "\(file)")
         }
     }
 }

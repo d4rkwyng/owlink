@@ -24,6 +24,7 @@ Merged since the last release; ships in the next update.
 - **Large files (iPhone and iPad):** A file of 16 MB or more that opens as Owlink starts no longer gets stuck on “Read 48 MB of 48 MB”.
 - **Windows (iPad):** A second window can't open a file that another one already has open, even when iPadOS 26.0 wrongly reports that window as closed.
 - **PDF export (iPad):** The last column of a very wide table is no longer cut off at the edge of the page.
+- **PDF export:** A heading no longer ends a page alone. It goes to the next page with its text.
 - **Cedric's hints (iPhone and iPad):** The bubble shows the whole explanation where there is room.
 - **CSV preview (iPhone and iPad):** A sorted column keeps its whole heading and its arrow, and the last rows of a long file scroll clear of Cedric.
 - **Check Script for Risks:** The offline scan shows its findings with bullets and code type, without backticks.

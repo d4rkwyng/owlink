@@ -284,14 +284,14 @@ import Vision
         let url = try write(scannedPDF(pages: [["First ok"], ["Second fails"]]), "fail.pdf")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         let calls = Locked<Int>(0)
-        let visionError = Locked<String>("none")
-        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { image in
+        let outcome = await PDFTextExtraction.extractRecognising(url: url, maxPages: 10, recogniser: { _ in
             calls.set(calls.value + 1)
-            // Page 1 reads fine; every attempt on page 2 throws.
+            // Page 1 reads fine (not by Vision, which can fail on a busy Mac
+            // and be tried again: flake-pdf-02); every attempt on page 2 throws.
             if calls.value >= 2 { throw VisionBoom() }
-            do { return try PDFTextExtraction.recognise(image) } catch { visionError.set("\(error as NSError)"); throw error }
+            return "First ok"
         }, progress: { _, _ in })
-        #expect(outcome == .recognitionFailed(page: 2), "real Vision error: \(visionError.value)")
+        #expect(outcome == .recognitionFailed(page: 2))
         if case .nothingRecognised = outcome { Issue.record("a failure read as no text") }
         #expect(calls.value == 3, "page 1 once, page 2 twice (one retry), then stop")
     }

@@ -303,9 +303,8 @@ final class MarkdownPDFExport: NSObject {
         let h = Self.pageHeight
         let js = """
         (() => { \(PDFFit.script)
-          const out = [], y = window.scrollY;
-          for (const e of document.querySelectorAll('body > *, li, tr, pre')) { const r = e.getBoundingClientRect(); out.push(r.bottom + y); }
-          return [document.documentElement.scrollHeight, \(PageBreaks.contentEndScript), out]; })()
+          \(PageBreaks.blocksScript)
+          return [document.documentElement.scrollHeight, \(PageBreaks.contentEndScript), out, heads]; })()
         """
         guard !finished else { return }
         preview.webView.evaluateJavaScript(js, in: nil, in: .defaultClient) { [weak self] result in
@@ -316,8 +315,11 @@ final class MarkdownPDFExport: NSObject {
                 var end: CGFloat?
                 if case .success(let v) = result, let a = v as? [Any] {
                     total = CGFloat((a.first as? NSNumber)?.doubleValue ?? Double(h))
-                    if a.count == 3 { end = (a[1] as? NSNumber).map { CGFloat($0.doubleValue) } }
-                    bottoms = ((a.last as? [Any]) ?? []).compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+                    let numbers = { (v: Any) in ((v as? [Any]) ?? []).compactMap { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } } }
+                    if a.count == 4 {
+                        end = (a[1] as? NSNumber).map { CGFloat($0.doubleValue) }
+                        bottoms = PageBreaks.keepingHeadings(numbers(a[2]), headings: numbers(a[3]), pageHeight: h)
+                    }
                 }
                 self.makePages(PageBreaks.cuts(total: total, pageHeight: h, boundaries: bottoms, contentEnd: end))
             }
