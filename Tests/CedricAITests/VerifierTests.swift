@@ -183,6 +183,48 @@ import CedricCore
         #expect(!schema.contains { $0.content.contains("null-compare") })
     }
 
+    /// astra-659: true findings of the default model that never showed, as it wrote them.
+    @Test func trueFindingsAreNotDroppedForTheirWording() {
+        func hints(_ text: String, _ language: String, _ category: String, _ title: String, _ detail: String,
+                   line: Int, find: String, replacement: String) -> [OwlHint] {
+            HintPrompt.parse(json([["kind": "warning", "category": category, "title": title, "detail": detail, "line": line,
+                                    "find": find, "replacement": replacement, "confidence": 0.98]]),
+                             text: text, source: "local:x", language: language)
+        }
+        // It names what its own fix writes.
+        let c = "int main(void) {\n    int ready = 0;\n    if (ready = 1) {\n        return 1;\n    }\n    return 0;\n}\n"
+        let assign = hints(c, "c", "logic", "Assignment instead of comparison", "The line uses `=` for assignment instead of `==` for comparison.",
+                           line: 3, find: "if (ready = 1) {", replacement: "if (ready == 1) {")
+        #expect(assign.first?.replacement == "if (ready == 1) {")
+        // Three lines quoted as one: the warning at the real lines, without the fix that would join them.
+        let go = "func max(values []int) int {\n\tbest := 0\n\tfor _, v := range values {\n\t\tif v < best {\n\t\t\tbest = v\n\t\t}\n\t}\n\treturn best\n}\n"
+        let wrong = hints(go, "plain", "logic", "Wrong max logic", "It should update best when v is greater than best, not less.",
+                          line: 4, find: "if v < best { best = v }", replacement: "if v > best { best = v }")
+        #expect(wrong.count == 1 && wrong.first?.replacement == nil)
+        #expect(wrong.first?.range.map { (go as NSString).substring(with: $0) } == "if v < best {\n\t\t\tbest = v\n\t\t}")
+        // Parentheses that change the meaning: none is left open.
+        let sql = "SELECT name FROM products\nWHERE stock > 0\n  AND category = 'tools' OR category = 'paint';\n"
+        let or = hints(sql, "sql", "logic", "Missing parentheses in OR condition", "Without parentheses it matches unexpected rows.",
+                       line: 3, find: "AND category = 'tools' OR category = 'paint'", replacement: "AND (category = 'tools' OR category = 'paint')")
+        #expect(or.count == 1 && or.first?.replacement != nil)
+        // "Undefined behavior" names no symbol.
+        let local = "char *greeting(void) {\n    char text[16] = \"hello\";\n    return text;\n}\n"
+        #expect(hints(local, "c", "undefined", "Return value is invalid pointer", "The returned pointer points to automatic storage that is destroyed when the function exits, leading to undefined behavior.",
+                      line: 2, find: "char text[16] = \"hello\";", replacement: "").count == 1)
+
+        // GUARD: what the code refutes stays dropped.
+        #expect(hints(c, "c", "logic", "Uses `!=` here", "The line uses `!=`.", line: 3, find: "if (ready = 1) {", replacement: "if (ready == 1) {").isEmpty)
+        #expect(hints(go, "plain", "logic", "Wrong", "Not in the file.", line: 4, find: "if v < worst { worst = v }", replacement: "x").isEmpty)
+        #expect(hints(go, "plain", "logic", "Wrong", "Far from the line it names.", line: 9, find: "if v < best { best = v }", replacement: "x").isEmpty)
+        #expect(hints(go + go, "plain", "logic", "Wrong", "Twice in the file.", line: 4, find: "if v < best { best = v }", replacement: "x").isEmpty)
+        for (category, title) in [("brackets", "Missing parentheses"), ("logic", "Unclosed parentheses in the query"), ("logic", "Missing closing parenthesis")] {
+            #expect(hints(sql, "sql", category, title, "A syntax error.", line: 3, find: "AND category = 'tools'", replacement: "").isEmpty, "\(title)")
+        }
+        let js = "let ready = 0;\nif (ready == 1) {\n  start();\n}\n"
+        #expect(hints(js, "javascript", "undefined", "Undefined variable `ready`", "Using it is undefined behavior.",
+                      line: 2, find: "if (ready == 1) {", replacement: "").isEmpty)
+    }
+
     @Test func aiHintsThatRepeatAnOfflineRuleAreDropped() {
         let sql = "SELECT * FROM users WHERE email = NULL;\n"
         let claim: [String: Any] = ["kind": "fix", "category": "logic", "title": "Use IS NULL instead of = NULL",

@@ -224,6 +224,20 @@ final class AskLifecycleTests: XCTestCase {
         #endif
     }
 
+    /// astra-816: one line too long for the model made the chip say "Lines 1–42 of 42 (rest not reviewed)" while the
+    /// whole document was read.
+    func testScopeChipNamesOnlyTheLineTooLongToRead() async {
+        let lines = (1...40).map { "Line \($0) of the notes, with a few more words so that it takes some room in the request." }
+        let engine = IntentEngine(holdFirst: true)
+        let m = model(engine, text: (lines + [String(repeating: "x", count: 9_000), "The end."]).joined(separator: "\n"))
+        m.ask("What is this about?")
+        await waitFor { await engine.recordedCount() == 1 }
+        XCTAssertEqual(m.displayedScopeLabel, "Whole document (42 lines; 1 too long to read)")
+        m.stop()
+        await engine.release()
+        await m.task?.value
+    }
+
     /// An Ask answer with a proposal: the transcript words the model's
     /// "Fixed …" as a proposal, a note says nothing is applied, and the
     /// card shows the badge and the reason worded as a proposal.

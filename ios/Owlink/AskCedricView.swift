@@ -763,15 +763,8 @@ final class AskCedricModel: ObservableObject {
             finish(error: String(localized: "Stopped."))
             return true
         }
-        let label: String
-        if plan.isComplete {
-            label = String(localized: "Whole document (\(plan.totalLines) lines)")
-        } else if let first = plan.parts.first, let last = plan.parts.last {
-            label = String(localized: "Lines \(first.first)–\(last.last) of \(plan.totalLines) (rest not reviewed)")
-        } else {
-            label = String(localized: "Whole document")
-        }
-        reviewScopeLabel = label
+        // As on the Mac: every line is read, and only lines too long for the model are named (astra-816).
+        reviewScopeLabel = OwlChunkedReview.label(plan)
         let maxParts = maxReviewParts
         let reviewed = await OwlChunkedReviewRunner.runConfirmed(request, plan: plan, engine: engine, model: engine.scoreKey,
                                                                  maxParts: maxParts,
