@@ -11,7 +11,7 @@ extension OwlChatCheck {
     /// Without the fake (a real engine), the answer is printed: Apple
     /// Intelligence with image input sees the rendered picture attached.
     static func runPicture(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         check(OwlPicture.isPicture(fileName: tab.doc.fileURL?.lastPathComponent), "the open document is an SVG")
         check(SVGSnapshotter.count == 0, "nothing rendered before the question")
         OwlCheck.key(window, "/", code: 44, [.command, .option])

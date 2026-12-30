@@ -104,13 +104,13 @@ enum OwlHistoryCapCheck {
     // MARK: History
 
     static func runHistory(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let hub = OwlHub.shared
         check(tab.text == historyText, "opened the file (\(tab.text.debugDescription))")
         check(!tab.autoReviewCapped, "a small file is under the auto-review cap")
         let id = RulesHintProvider.duplicateWordID
         OwlRulesCheck.waitFor(id, in: tab) { bubble in
-            guard bubble != nil, let shown = owl.presentedHint else { OwlCheck.finish(out); return }
+            guard bubble != nil, let shown = owl.presentedHint else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
             let title = shown.hint.title
             check(shown.documentRange != nil, "the first showing has a range")
             owl.hideBubble()
@@ -150,7 +150,7 @@ enum OwlHistoryCapCheck {
     }
 
     static func stale(_ tab: EditorWindowController, owl: OwlController, id: String, title: String, detail: String?, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         owl.hideBubble()
         // The doubled words are gone: the stored range no longer holds them.
         tab.textView.setSelectedRange(NSRange(location: 0, length: (tab.text as NSString).length))
@@ -186,7 +186,7 @@ enum OwlHistoryCapCheck {
     // MARK: Auto-review cap
 
     static func runCap(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let hub = OwlHub.shared
         hub.appActiveChanged()
         let size = tab.autoReviewSize
@@ -229,7 +229,7 @@ enum OwlHistoryCapCheck {
                 AICheck.press(ask, "Ask AI Now") { window.attachedSheet != nil || !owl.popoverShown }
                 AICheck.wait("the confirmation", timeout: 3, { window.attachedSheet != nil }) { ok in
                     check(ok, "Ask AI Now asks first")
-                    guard let sheet = window.attachedSheet else { OwlCheck.finish(out); return }
+                    guard let sheet = window.attachedSheet else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
                     let buttons = buttonsIn(sheet.contentView)
                     check(Set(buttons.map(\.title)) == [String(localized: "Cancel"), String(localized: "Ask Anyway")],
                           "Cancel and Ask Anyway (\(buttons.map(\.title)))")

@@ -210,7 +210,7 @@ enum OwlA11yCheck {
     // MARK: Ask Cedric's cards (astra-807)
 
     static func runCards(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window else { OwlCheck.finish(out); return }
+        guard let window = tab.window else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         OwlCheck.key(window, "/", code: 44, [.command, .option])
         after(0.5) {
             guard let chat = tab.owlChat, chat.isShown else { check(false, "Ask Cedric opens"); OwlCheck.finish(out); return }

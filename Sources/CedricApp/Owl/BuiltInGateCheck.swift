@@ -25,7 +25,7 @@ enum BuiltInGateCheck {
     static func check(_ ok: Bool, _ what: String) { OwlCheck.check(ok, what) }
 
     static func run(_ tab: EditorWindowController, out: String) {
-        guard let window = tab.window, let owl = tab.owl else { OwlCheck.finish(out); return }
+        guard let window = tab.window, let owl = tab.owl else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         let hub = OwlHub.shared
         let host = BuiltInModelHost.shared
         let spy = SpyBuiltInRuntime.shared
@@ -111,7 +111,7 @@ enum BuiltInGateCheck {
     }
 
     static func settings(out: String) {
-        guard let app = NSApp.delegate as? AppDelegate else { OwlCheck.finish(out); return }
+        guard let app = NSApp.delegate as? AppDelegate else { check(false, "the check could not go on"); OwlCheck.finish(out); return }
         NSApp.sendAction(#selector(AppDelegate.showAISettings(_:)), to: app, from: nil)
         guard let panel = SettingsWindowController.shared?.window, let section = SettingsWindowController.shared?.ai else {
             check(false, "Settings opened on the Cedric tab"); OwlCheck.finish(out); return
