@@ -3,7 +3,7 @@ import os
 import CedricCore
 
 /// Budget/latency log. Counts only — no document text, no file names, no
-/// model output ever reaches the log.
+/// model output ever reaches the log. A server's model name is private: it can be the path of a file (astra-503).
 enum AILog {
     static let logger = Logger(subsystem: "net.mindtricks.cedric", category: "owl-ai")
 }
@@ -78,7 +78,7 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
             let hints = HintPrompt.parse(result.content, text: text, source: "local:\(model)", language: context.language,
                                      wholeDocument: HintPrompt.sentIsWhole(context, text: text))
             AILog.logger.info("""
-                owl-ai ok model=\(model, privacy: .public) gen=\(context.editGeneration) \
+                owl-ai ok model=\(model, privacy: .private(mask: .hash)) gen=\(context.editGeneration) \
                 sentBytes=\(sentBytes) promptTokens=\(result.promptTokens ?? -1) \
                 completionTokens=\(result.completionTokens ?? -1) \
                 latencyMs=\(Int(result.latency * 1000)) hints=\(hints.count)
@@ -95,7 +95,7 @@ public struct LocalModelHintProvider: OwlHintProvider, OwlAutomaticGate {
             case LocalAIError.endpointNotLocal: kind = "refused-nonlocal"
             default: kind = "error"
             }
-            AILog.logger.info("owl-ai \(kind, privacy: .public) model=\(model, privacy: .public) gen=\(context.editGeneration) sentBytes=\(sentBytes)")
+            AILog.logger.info("owl-ai \(kind, privacy: .public) model=\(model, privacy: .private(mask: .hash)) gen=\(context.editGeneration) sentBytes=\(sentBytes)")
             throw error
         }
     }

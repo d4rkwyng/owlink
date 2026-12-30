@@ -34,6 +34,8 @@ Merged since the last release; ships in the next update.
 - **Copy as Rich Text:** Code blocks keep their colors again. HTML inside a text field stays text, a template inside another stays hidden, and a missing picture's words keep a written-out `&lt;`.
 - **Cedric's status line:** A file too large for automatic checks no longer says they are waiting for you to allow the server.
 - **Asking Cedric about a long document:** Typing and scrolling no longer pause while Cedric gets a very long document ready for a question (Mac, iPhone and iPad).
+- **Automatic checks with your own server:** Changing another Cedric AI setting while the notice about them waits no longer turns them off for good.
+- **Quiet for 1 Hour (Mac):** When the hour is up, Cedric looks at open documents again by himself. Before, he waited for an edit or a scroll.
 
 ## [0.7.9] - 2026-12-29
 

@@ -110,8 +110,12 @@ extension DevChecks {
             sync {
                 expect(last?.text.contains("couldn’t reach 127.0.0.1") == true, "Hide and Send sends", last?.text ?? "-")
                 chat.panel.close()
-                restore()
+                // Quiet ends by itself as Resume Hints ends it, so open files are looked at again.
+                OwlHub.shared.startQuiet(for: 1)
+                expect(OwlHub.shared.coordinator.isQuiet, "Quiet is on")
             },
+            until("Quiet ended by itself") { OwlHub.shared.coordinator.quietUntil == nil },
+            sync { restore() },
         ])
     }
 }

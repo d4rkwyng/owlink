@@ -45,7 +45,7 @@ enum AIStore {
     }
 
     static func save(_ s: LocalAISettings) {
-        s.save(to: defaults)
+        s.saveKeepingHeldChecks(to: defaults)
         MainActor.assumeIsolated { AskCedricEngine.invalidate() }
     }
 

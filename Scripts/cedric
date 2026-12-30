@@ -2,7 +2,7 @@
 # cedric: open files in Owlink from the command line (the running app if
 # there is one). Install with:
 #
-#   ln -s "/Applications/Owlink.app/Contents/Resources/cedric" /usr/local/bin/cedric
+#   ln -sf "/Applications/Owlink.app/Contents/Resources/cedric" /usr/local/bin/cedric
 #
 #   cedric file ...         open files (missing files open as new, empty tabs)
 #   cedric file:42          open at line 42 (also +42 before the file)
