@@ -18,9 +18,9 @@ final class CSVPreviewTests: XCTestCase {
         return show(doc, readOnly: readOnly)
     }
 
-    private func show(_ doc: TextDocument, readOnly: Bool = false, phone: Bool = false, pad: Bool = false) -> EditorViewController {
+    private func show(_ doc: TextDocument, readOnly: Bool = false, phone: Bool = false, pad: Bool? = nil) -> EditorViewController {
         let editor = EditorViewController(document: doc, readModeOnOpen: readOnly)
-        if pad { editor.traitOverrides.userInterfaceIdiom = .pad }
+        if let pad { editor.traitOverrides.userInterfaceIdiom = pad ? .pad : .phone }
         let nav = UINavigationController(rootViewController: editor)
         nav.traitOverrides.horizontalSizeClass = phone ? .compact : .regular
         let window = UIWindow(frame: phone ? CGRect(x: 0, y: 0, width: 402, height: 874) : CGRect(x: 0, y: 0, width: 1024, height: 768))

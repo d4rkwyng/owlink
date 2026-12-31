@@ -15,6 +15,8 @@ final class TextToolsTests: XCTestCase {
         let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
         doc.text = text
         let editor = EditorViewController(document: doc, readModeOnOpen: false)
+        // An iPhone's width, on an iPad simulator too.
+        if width < 400 { editor.traitOverrides.userInterfaceIdiom = .phone }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 768))
         window.rootViewController = UINavigationController(rootViewController: editor)
         window.makeKeyAndVisible()

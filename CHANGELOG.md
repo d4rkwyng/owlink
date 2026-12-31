@@ -40,6 +40,7 @@ Merged since the last release; ships in the next update.
 - **Check with Cedric:** Asking again before the first check ends no longer loses the second one's hints in Quiet.
 - **Workbooks (iPhone, iPad):** A workbook that changes while it opens never shows its old cells as the new version.
 - **Delete Lines Matching (Mac):** It stops if an accented letter changed form while it was looking.
+- **Move Line:** Moving the last line keeps a soft line break pasted from another program as it is.
 
 ## [0.8.0] - 2026-12-30
 

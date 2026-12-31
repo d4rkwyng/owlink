@@ -30,6 +30,10 @@ extension OwlinkUITests {
         let engine = app.descendants(matching: .any)["settings.engine"].firstMatch
         let section = app.descendants(matching: .any)["settings.onlineSetUp"].firstMatch
         scrollSettings(app, to: engine)
+        // An earlier run that stopped midway leaves the service on (hunt30-31).
+        if engine.label.contains("Online Service") || (engine.value as? String)?.contains("Online Service") == true {
+            choose(app, engine, "Apple Intelligence")
+        }
 
         // Cancel leaves everything as it was.
         choose(app, engine, "Online Service")
@@ -43,16 +47,21 @@ extension OwlinkUITests {
         // Allow without a key says so and stays.
         choose(app, engine, "Online Service")
         XCTAssertTrue(allow.waitForExistence(timeout: 8))
+        // The setup opens with the service chosen last, and this test leaves one that needs no key.
+        let service = app.descendants(matching: .any)["online.service"].firstMatch
+        choose(app, service, "OpenAI")
         allow.tap()
         XCTAssertTrue(app.staticTexts["Paste your API key."].waitForExistence(timeout: 5))
         shoot("online-no-key")
 
         // A server of one's own needs no key.
-        choose(app, app.descendants(matching: .any)["online.service"].firstMatch, "Another service (URL)")
+        choose(app, service, "Another service (URL)")
         let address = app.textFields["Address"].firstMatch
         XCTAssertTrue(address.waitForExistence(timeout: 5))
-        address.tap()
-        address.typeText("https://127.0.0.1:9/v1")
+        if address.value as? String != "https://127.0.0.1:9/v1" {
+            address.tap()
+            address.typeText("https://127.0.0.1:9/v1")
+        }
         shoot("online-other")
         allow.tap()
         XCTAssertTrue(allow.waitForNonExistence(timeout: 8), "Allow didn't close the setup")
