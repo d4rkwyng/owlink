@@ -1834,14 +1834,16 @@ them only if they were about that same text.
 **Checking the answer.** Owlink checks what an answer quotes against what
 Cedric was given, with no model involved. A quotation of 12 characters or
 more (in backticks or double quotes) must appear in your document, your
-question or what was sent to the model, ignoring differences in spacing
-and quote style. In a Summarize answer, every number of two or more digits
+question or what was sent to the model, ignoring differences in spacing,
+quote marks and a first capital. In a Summarize answer, every number of two or more digits
 and every capitalized name inside a sentence must appear too; rounded or
 derived figures ("about 1,200", "40%", "1.2 million") and names that differ
 only by an ending (Smith's, Norwegian for Norway) are let through, so a
-paraphrase is not flagged. Nothing is removed. If something is missing, one
-line after the answer says "(Not found in the document: …)", so you can
-check it yourself. Separately, when a typed question's answer says the
+paraphrase is not flagged. Nothing is removed. If the answer says your
+document holds a quotation that isn't in it, the answer starts with "Check
+this answer. It quotes something I can’t find in the document: …". Anything
+else that is missing is on one line after the answer, "(Not found in the
+document: …)". Separately, when a typed question's answer says the
 document does not mention something and the model could search, Owlink
 searches the file for the question's words once (half a second at most)
 and, if a line the model was not shown matches, asks again with that line.

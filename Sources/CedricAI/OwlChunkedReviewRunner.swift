@@ -354,7 +354,8 @@ public enum OwlChunkedReviewRunner {
             || (request.action == nil && summaryAsked.firstMatch(in: q, range: NSRange(location: 0, length: (q as NSString).length)) != nil)
         let source = OwlGrounding.Source([s.text, q, "\(s.countedLines)"] + request.history.map(\.text))
         return OwlGrounding.check(answer, source: source, facts: summary,
-                                  ignoring: [s.fileName ?? "", Language(rawValue: s.language)?.displayName ?? ""], codeDocument: !request.prose).text
+                                  ignoring: [s.fileName ?? "", Language(rawValue: s.language)?.displayName ?? ""], codeDocument: !request.prose,
+                                  claimsFirst: true).text
     }
 
     // MARK: Findings

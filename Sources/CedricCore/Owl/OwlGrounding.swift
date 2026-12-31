@@ -17,9 +17,10 @@ import Darwin
 /// - Cited line numbers are `OwlCitations`' job (in range, and among the
 ///   lines shown).
 ///
-/// A miss is flagged, never removed: one note after the answer lists what
-/// wasn't found, so a correct answer that paraphrases a number (words for
-/// digits) keeps its words. The check searches bytes with `memmem`, and
+/// A miss is flagged, never removed: a note lists what wasn't found, so a
+/// correct answer that paraphrases a number (words for digits) keeps its
+/// words. The note comes first when the answer says the document holds a
+/// quote that isn't in it (astra-653), and after the answer otherwise. The check searches bytes with `memmem`, and
 /// only walks the document twice more for a span or name the quick search
 /// missed, so a 10 MB file adds milliseconds.
 public enum OwlGrounding {
@@ -34,6 +35,8 @@ public enum OwlGrounding {
 
     /// The note's lead-in.
     public static let notePrefix = String(localized: "Not found in the document:")
+    /// The lead-in of the note before an answer that says the document holds a quote that isn't in it.
+    public static let claimPrefix = String(localized: "Check this answer. It quotes something I can’t find in the document:")
     /// The softer lead-in for code the answer suggests (a code document, no claim about the document).
     public static let suggestedPrefix = String(localized: "Suggested, not in the document:")
 
@@ -58,15 +61,64 @@ public enum OwlGrounding {
             return texts.contains { Self.find(n, in: $0) }
         }
 
-        /// `needle` with any run of whitespace matching any other, and a
-        /// straight quote matching a curly one.
+        /// `needle` with any run of whitespace matching any other, a straight
+        /// quote matching a curly one, quote marks the document has around a
+        /// word and the answer left out (`enabled: true` for `"enabled": true`),
+        /// and its first letter in either case ("the bus" for "The bus").
         func containsLoosely(_ needle: String) -> Bool {
-            let words = needle.split(whereSeparator: \.isWhitespace).map { String($0) }
-            guard !words.isEmpty else { return true }
-            let pattern = words.map { NSRegularExpression.escapedPattern(for: Self.straight($0)).replacingOccurrences(of: "'", with: "['’‘]") }
-                .joined(separator: #"\s+"#)
-            guard let re = try? NSRegularExpression(pattern: pattern.replacingOccurrences(of: "\"", with: "[\"“”]")) else { return false }
+            let pattern = Self.loosePattern(needle)
+            guard !pattern.isEmpty else { return true }
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return false }
             return texts.contains { re.firstMatch(in: $0, range: NSRange(location: 0, length: ($0 as NSString).length)) != nil }
+        }
+
+        private static func loosePattern(_ needle: String) -> String {
+            let mark = "[\"“”'’‘`]?"
+            func piece(_ c: Character) -> String {
+                switch c {
+                case "'": return "['’‘]"
+                case "\"": return "[\"“”]"
+                default: return NSRegularExpression.escapedPattern(for: String(c))
+                }
+            }
+            var pattern = "", before: Character?
+            for c in straight(needle.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                defer { before = c }
+                guard let b = before else {
+                    let lower = c.lowercased(), upper = c.uppercased()
+                    pattern = lower != upper && lower.count == 1 && upper.count == 1 ? "[\(lower)\(upper)]" : piece(c)
+                    continue
+                }
+                if c.isWhitespace {
+                    if !b.isWhitespace { pattern += mark + #"\s+"# + mark }
+                    continue
+                }
+                let word = c.isLetter || c.isNumber
+                if !b.isWhitespace, word != (b.isLetter || b.isNumber) { pattern += mark }
+                pattern += piece(c)
+            }
+            return pattern
+        }
+
+        /// A quote with words left out ("StreamWatch(firstByte: timeout, …)"): each part between the dots is there, in that order,
+        /// and a part after dots starts at the start of a word or number.
+        func containsParts(_ needle: String) -> Bool {
+            let parts = needle.replacingOccurrences(of: "...", with: "…").components(separatedBy: "…")
+                .map { trimmedQuote($0).trimmingCharacters(in: CharacterSet(charactersIn: "()[]{}<> \t")) }.filter { !$0.isEmpty }
+            guard needle.contains("…") || needle.contains("..."), parts.contains(where: { $0.count >= 12 }) else { return false }
+            let searches = parts.enumerated().compactMap { i, part in
+                try? NSRegularExpression(pattern: (i > 0 ? #"(?<![\p{L}\p{N}])(?<!\p{N}[.,:])"# : "") + Self.loosePattern(part))
+            }
+            guard searches.count == parts.count else { return false }
+            return texts.contains { text in
+                let length = (text as NSString).length
+                var from = 0
+                return searches.allSatisfy {
+                    guard let m = $0.firstMatch(in: text, options: .withTransparentBounds, range: NSRange(location: from, length: length - from)) else { return false }
+                    from = NSMaxRange(m.range)
+                    return true
+                }
+            }
         }
 
         /// Case-insensitive, for a name the exact search missed.
@@ -157,8 +209,11 @@ public enum OwlGrounding {
     /// `answer` with a note after it listing the quoted spans (and, when
     /// `facts`, the numbers and names) that `source` doesn't hold. `ignoring`
     /// are strings that are not claims (the file name, the language).
-    public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = [], codeDocument: Bool = false) -> Checked {
-        guard !answer.isEmpty, !answer.contains(notePrefix), !answer.contains(suggestedPrefix) else { return Checked(text: answer, missing: []) }
+    /// `claimsFirst` puts the note before the answer when the answer says the document holds a quote that isn't in it
+    /// (not for a part of a review, whose text is merged with the other parts').
+    public static func check(_ answer: String, source: Source, facts: Bool, ignoring: [String] = [], codeDocument: Bool = false,
+                             claimsFirst: Bool = false) -> Checked {
+        guard !answer.isEmpty, !answer.contains(notePrefix), !answer.contains(suggestedPrefix), !answer.contains(claimPrefix) else { return Checked(text: answer, missing: []) }
         let ns = answer as NSString
         let all = NSRange(location: 0, length: ns.length)
         // Code blocks the model writes are its own, not quotes of the document.
@@ -168,6 +223,8 @@ public enum OwlGrounding {
         var seen = Set<String>()
         func report(_ s: String) { if seen.insert(s.lowercased()).inserted { missing.append(s) } }
         var suggested: [String] = []
+        /// Of `missing`, the quotes the answer says are the document's.
+        var claims: [String] = []
         var claimed: [(NSRange, String)] = []
         for m in quoted.matches(in: answer, range: all) where !inFence(m.range) {
             let g = (1...3).map { m.range(at: $0) }.first { $0.location != NSNotFound }!
@@ -190,9 +247,13 @@ public enum OwlGrounding {
             if code, !codeDocument { continue }
             if source.contains(span) || source.contains(Source.straight(span)) || source.containsLoosely(span) { continue }
             if bare != span, source.contains(bare) || source.contains(Source.straight(bare)) || source.containsLoosely(bare) { continue }
+            if source.containsParts(span) { continue }
             if !code, isCorrection(ns, m.range) { continue }
             // "change line 3 to `…`" names a line, but the code is what it should become.
-            if code, isCorrection(ns, m.range) || !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else { report(span) }
+            if code, isCorrection(ns, m.range) || !attributed(ns, m.range) { if !suggested.contains(span) { suggested.append(span) } } else {
+                report(span)
+                if claimsFirst, claimsDocument(ns, m.range), !claims.contains(where: { $0.lowercased() == span.lowercased() }) { claims.append(span) }
+            }
         }
         if facts {
             let cited = OwlCitations.find(answer).map(\.range)
@@ -239,7 +300,10 @@ public enum OwlGrounding {
         }
         func listed(_ items: [String]) -> String { items.prefix(5).map(shownForm).joined(separator: ", ") + (items.count > 5 ? ", …" : "") }
         var out = answer.trimmingCharacters(in: .newlines)
-        if !missing.isEmpty { out += "\n\n(\(notePrefix) \(listed(missing)).)" }
+        let first = Set(claims.map { $0.lowercased() })
+        let after = missing.filter { !first.contains($0.lowercased()) }
+        if !claims.isEmpty { out = "\(claimPrefix) \(listed(claims)).\n\n" + out }
+        if !after.isEmpty { out += "\n\n(\(notePrefix) \(listed(after)).)" }
         if !suggested.isEmpty { out += "\n\n(\(suggestedPrefix) \(listed(suggested)).)" }
         return Checked(text: out, missing: missing, suggested: suggested)
     }
@@ -261,6 +325,12 @@ public enum OwlGrounding {
     /// The sentence holding `r` cites a line ("line 40", "lines 3–5": whatever `OwlCitations` reads) or uses
     /// an attribution phrase. A sentence ends at a newline or at . ! ? followed by white space.
     private static func attributed(_ ns: NSString, _ r: NSRange) -> Bool {
+        let sentence = ns.substring(with: sentenceRange(ns, r))
+        return !OwlCitations.find(sentence).isEmpty
+            || attribution.firstMatch(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length)) != nil
+    }
+
+    private static func sentenceRange(_ ns: NSString, _ r: NSRange) -> NSRange {
         func ends(_ i: Int) -> Bool {
             let c = ns.character(at: i)
             if c == 0x0A || c == 0x0D { return true }
@@ -271,9 +341,45 @@ public enum OwlGrounding {
         while a > 0, !ends(a - 1) { a -= 1 }
         var b = NSMaxRange(r)
         while b < ns.length, !ends(b) { b += 1 }
-        let sentence = ns.substring(with: NSRange(location: a, length: b - a))
-        return !OwlCitations.find(sentence).isEmpty
-            || attribution.firstMatch(in: sentence, range: NSRange(location: 0, length: (sentence as NSString).length)) != nil
+        return NSRange(location: a, length: b - a)
+    }
+
+    // What the document says or its code does ("it says", "the query selects rows where").
+    private static let documentVerb = try! NSRegularExpression(
+        pattern: #"\b(?:says?|states?|reads?|mentions?|contains?|shows?|lists?|notes?|describes?|reports?|refers?|writes?|wrote|said|includes?|has|have|holds?|uses?|selects?|updates?|deletes?|sets?|checks?|calls?|returns?|defines?|declares?|matches|filters?|according to)\b"#,
+        options: [.caseInsensitive])
+    // Words of advice: what comes after them is the model's own text, whatever line it names.
+    private static let advice = try! NSRegularExpression(
+        pattern: #"\b(?:should|could|would|might|must|need(?:s|ed)?|instead|change[ds]?|changing|replac(?:e|es|ed|ing)|fix(?:es|ed)?|correct(?:s|ed|ion)?|suggest(?:s|ed|ion)?|try|consider|add(?:s|ed|ing)?|rewrit(?:e|es|ten|ing)|rephrase[ds]?|better|clearer|shorter|version|example|e\.g|such as|a draft|not|never|no|without|missing)\b|n['’]t\b"#,
+        options: [.caseInsensitive])
+
+    // "No, the letter says …", "For example, line 3 …": an opening, not advice.
+    private static let opening = try! NSRegularExpression(pattern: #"^\W*(?:no|for example|for instance|e\.g\.)\s*[,:—–-]\s*"#, options: [.caseInsensitive])
+    // After a quote that opens its sentence: `"…" is what line 4 says`, `"…" appears in the letter`.
+    private static let placed = try! NSRegularExpression(
+        pattern: #"^\W*(?:(?:is|are|was) what\b.*\b(?:says?|said|reads?|states?|does|do|has|contains?|shows?)\b|(?:is|are|appears?|occurs?|comes)\s+(?:on|in|at|from)\s+(?:lines?\b|the (?:code|document|file|script|text|source|letter)\b))"#,
+        options: [.caseInsensitive])
+
+    /// The words before the quote, in its sentence, say it is the document's, and none of them make it advice. A quote
+    /// that opens its sentence goes by the words after it.
+    private static func claimsDocument(_ ns: NSString, _ r: NSRange) -> Bool {
+        let s = sentenceRange(ns, r)
+        let before = ns.substring(with: NSRange(location: s.location, length: r.location - s.location))
+        // What an earlier quote in the sentence says is not the answer's own wording.
+        let words = quoted.stringByReplacingMatches(in: before, range: NSRange(location: 0, length: (before as NSString).length), withTemplate: "“”")
+        func whole(_ s: String) -> NSRange { NSRange(location: 0, length: (s as NSString).length) }
+        guard words.contains(where: { $0.isLetter || $0.isNumber }) else {
+            let after = ns.substring(with: NSRange(location: NSMaxRange(r), length: NSMaxRange(s) - NSMaxRange(r)))
+            return placed.firstMatch(in: after, range: whole(after)) != nil && advice.firstMatch(in: after, range: whole(after)) == nil
+        }
+        let said = opening.stringByReplacingMatches(in: words, range: whole(words), withTemplate: "")
+        guard advice.firstMatch(in: said, range: whole(said)) == nil else { return false }
+        let first = (said as NSString).rangeOfCharacter(from: .letters).location
+        return !OwlCitations.find(said).isEmpty || documentVerb.matches(in: said, range: whole(said)).contains {
+            // "Note: …", "Include …", "Use …": an order or a label, not what the document says.
+            $0.range.location != first || (said as NSString).substring(with: $0.range).lowercased().hasSuffix("s")
+                || $0.range.length > 9 // "According to"
+        }
     }
 
     private static let correction = try! NSRegularExpression(

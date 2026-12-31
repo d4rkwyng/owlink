@@ -305,6 +305,26 @@ final class CSVPreviewTests: XCTestCase {
         }
     }
 
+    /// ios-statuswidth-01: in the narrowest iPad window the caret's line and column are not cut off.
+    func testTheStatusLineFitsTheNarrowestIPadWindow() throws {
+        guard #available(iOS 26.0, *) else { return }
+        let doc = TextDocument(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt"))
+        doc.text = "one\n"
+        let editor = show(doc, pad: true)
+        let window = try XCTUnwrap(editor.view.window)
+        let wide = window.frame.size
+        editor.hideKeyboardButton.isHidden = false // as while typing: the fullest the line gets without a word count
+        for width in [320, wide.width, 320] {
+            window.frame.size.width = width
+            window.layoutIfNeeded()
+            editor.view.layoutIfNeeded()
+            for label in [editor.statusLabel, editor.languageButton.titleLabel, editor.formatButton.titleLabel].compactMap({ $0 }) {
+                XCTAssertGreaterThanOrEqual(label.bounds.width + 0.5, label.intrinsicContentSize.width, "\(label.text ?? "") at \(width)")
+            }
+            XCTAssertLessThanOrEqual(editor.statusLabel.convert(editor.statusLabel.bounds, to: editor.view).maxX, editor.view.bounds.maxX - 40)
+        }
+    }
+
     func testSmallGridAndZoomApplyOnlyOnce() async throws {
         let editor = editor("name,value\nalpha,1")
         editor.togglePreview()

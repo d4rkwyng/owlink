@@ -38,7 +38,7 @@ import CedricCore
 
     @Test func anInventedQuoteIsListed() async throws {
         let made = try await Self.answer("It says \"all deployments are now done by hand\".", action: .explain)
-        #expect(made.contains("Not found in the document"))
+        #expect(made.contains("can’t find in the document: \"all deployments are now done by hand\""), "\(made)")
     }
 
     @Test func aTrueSummaryStaysAsItIs() async throws {
