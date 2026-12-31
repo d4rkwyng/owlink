@@ -41,6 +41,9 @@ Merged since the last release; ships in the next update.
 - **Workbooks (iPhone, iPad):** A workbook that changes while it opens never shows its old cells as the new version.
 - **Delete Lines Matching (Mac):** It stops if an accented letter changed form while it was looking.
 - **Move Line:** Moving the last line keeps a soft line break pasted from another program as it is.
+- **Preview with network access off (iPhone, iPad):** More ways a page's styles can name a picture on the web are removed before the page is shown. The network was already blocked underneath.
+- **Images:** If the images folder is moved away at the moment a picture is added, no copy is left in the moved folder.
+- **Ask Cedric:** An edit card for selected text still applies after you type above the selection and then below it.
 
 ## [0.8.0] - 2026-12-30
 

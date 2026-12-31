@@ -451,12 +451,37 @@ import CedricCore
         let inside = (Self.selectedText as NSString).range(of: "- NES game 4\n")
         #expect(applies(p, text + "typed below\n").state == NSRange(location: h + inside.location, length: inside.length))
         #expect(applies(p, "typed above\n" + text).state == NSRange(location: 12 + h + inside.location, length: inside.length))
-        // Both sides edited: nothing says which copy it is.
+        // Both sides edited at once: nothing says which copy it is.
         #expect(applies(p, "typed above\n" + text + "typed below\n").state == nil)
         // The selection itself edited: never one of the copies.
         #expect(applies(p, head + "- NES game 3\n- NES game four\n- NES game 5" + tail).state == nil)
         // Pasted again right after itself, with a line between: it could be either.
         #expect(applies(p, head + Self.selectedText + "\nnew\n" + Self.selectedText + tail).state == nil)
+    }
+
+    /// FIX (astra-788): an edit above the selection and a later one below it, with the cards checked in between.
+    @Test func aSelectionIsFollowedThroughEditsOnBothSides() async throws {
+        let head = "# Notes\n" + Self.selectedText + "\n----\n", tail = "\n# End\n" + Self.selectedText + "\n"
+        let text = head + Self.selectedText + tail, h = (head as NSString).length
+        var p = try await selectionProposal(find: "- NES game 4\n")
+        p.confine(to: NSRange(location: h, length: (Self.selectedText as NSString).length), in: text as NSString)
+        let inside = (Self.selectedText as NSString).range(of: "- NES game 4\n")
+        func check(_ p: OwlEditProposal, _ now: String, _ g: Int) -> OwlEditProposal {
+            OwlCardRecheck(proposals: [p], text: now, generation: g, language: nil, fileName: nil).followed()[0]
+        }
+        let above = "typed above\n" + text, both = above + "typed below\n", more = "again\n" + both
+        p = check(p, above, 2)
+        #expect(applies(p, both).state == NSRange(location: 12 + h + inside.location, length: inside.length))
+        p = check(p, both, 3)
+        let at = applies(p, more)
+        #expect(at.state == NSRange(location: 18 + h + inside.location, length: inside.length))
+        #expect(at.refresh == at.state)
+        // GUARD: the selection itself edited is stale, and following changes nothing, so undoing that brings it back.
+        let edited = (more as NSString).replacingCharacters(in: NSRange(location: 18 + h + inside.location, length: 5), with: "- SNES")
+        p = check(p, more, 4)
+        #expect(applies(p, edited).state == nil)
+        #expect(check(p, edited, 5) == p)
+        #expect(applies(check(p, edited, 5), more).state == at.state)
     }
 
     /// The card (Mac and iOS) reads `staleText`: a selection proposal says its own thing, others keep the old wording.

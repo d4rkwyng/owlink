@@ -869,14 +869,25 @@ final class AskCedricModel: ObservableObject {
             guard !open.isEmpty else { return nil }
             return OwlCardRecheck(proposals: open, text: (now.text.copy() as! NSString) as String, generation: now.generation,
                                   language: now.language, fileName: now.fileName)
-        } deliver: { [weak self] job, states in
+        } deliver: { [weak self] job, states, followed in
             // Typed again, a card gone, another language: each of those checks the cards itself.
             guard let self else { return }
             let now = self.documentNow()
             guard now.generation == job.generation, now.language == job.language, !now.readOnly, !now.large,
                   self.entries.flatMap({ $0.cards.map(\.proposal) }) == job.proposals else { return }
+            self.keep(followed)
             self.show(states, now)
         }
+    }
+
+    /// The open cards' proposals, in order, each with its selection where it is now (`OwlEditProposal.following`).
+    private func keep(_ followed: [OwlEditProposal]) {
+        var list = entries
+        var next = followed.makeIterator()
+        for i in list.indices {
+            for j in list[i].cards.indices { if let p = next.next() { list[i].cards[j].proposal = p } }
+        }
+        if list != entries { entries = list }
     }
 
     /// The buffer was replaced (a reload). The proposals were for the previous text.

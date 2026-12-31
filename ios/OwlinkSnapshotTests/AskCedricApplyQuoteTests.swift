@@ -88,6 +88,36 @@ final class AskCedricApplyQuoteTests: XCTestCase {
         await until("and once again") { ready() }
     }
 
+    /// astra-788: a card for the selected lines stays ready after typing above them and then below them, although
+    /// the same text is also elsewhere.
+    func testASelectionsCardFollowsTypingOnBothSides() async throws {
+        let part = "one\nlimit is 10\n"
+        let editor = editor(part + "--\n" + part + "--\n" + part)
+        editor.askCedric()
+        let model = try XCTUnwrap(editor.askModel)
+        model.askIsVisible = { true }
+        let box = NSRange(location: (part as NSString).length + 3, length: (part as NSString).length)
+        var p = OwlEditProposal(range: NSRange(location: box.location + 4, length: 11), original: "limit is 10", replacement: "limit is 20",
+                                reason: "", firstLine: 5, lastLine: 5, generation: editor.generation, anchor: .text)
+        p.confine(to: box, in: editor.textView.text as NSString)
+        model.entries = [.init(role: .owl, text: "", cards: [.init(id: 0, proposal: p, needsShowAll: false, firstLine: 5, lastLine: 5)])]
+        model.refreshCards()
+        func card() -> AskCedricModel.Card? { model.entries.first?.cards.first }
+        func ready() -> Bool { if case .ready = card()?.state { true } else { false } }
+        XCTAssertTrue(ready())
+        editor.textView.selectedRange = NSRange(location: 0, length: 0)
+        editor.textView.insertText("new\n")
+        let end = Date().addingTimeInterval(10)
+        while card()?.firstLine != 6, Date() < end { try? await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertTrue(ready() && card()?.firstLine == 6, "\(String(describing: card()?.state))")
+        editor.textView.selectedRange = NSRange(location: (editor.textView.text as NSString).length, length: 0)
+        editor.textView.insertText("end\n")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertTrue(ready(), "\(String(describing: card()?.state))")
+        guard case .ready(let at) = card()?.state else { return }
+        XCTAssertEqual(at, NSRange(location: box.location + 8, length: 11))
+    }
+
     /// astra-479: a card checked when it was made is checked again against
     /// the text and the language as they are now, as on the Mac.
     func testApplyChecksTheEditAgainstTheTextAsItIsNow() throws {

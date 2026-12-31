@@ -124,6 +124,8 @@ public final class ImageStore {
     /// Called after the bytes are staged, just before they are published
     /// (tests move folders here).
     nonisolated(unsafe) public static var beforePublish: (() -> Void)?
+    /// Tests: called between the last check of the folder and the rename.
+    nonisolated(unsafe) static var afterVerify: (() -> Void)?
     /// Called with each candidate name just before the publishing rename
     /// (tests take the name here to check it is never overwritten).
     nonisolated(unsafe) static var beforeRename: ((String) -> Void)?
@@ -512,7 +514,7 @@ public final class ImageStore {
     /// Renames the staged file to the first free name in the held
     /// "images", both operands single names relative to it; never replaces
     /// one (`RENAME_EXCL`). Before each attempt the held folder must still
-    /// be inside the boundary (`verify`) and the staging entry still the
+    /// be inside the boundary (`verify`, asked once more after the rename) and the staging entry still the
     /// file `held` has open (`isHeld`). Any error but EEXIST (ENOTSUP from a volume that can't
     /// rename exclusively among them) refuses: nothing is published another way.
     private func publish(_ tmp: String, as name: String, held dst: Int32) throws -> String {
@@ -532,7 +534,16 @@ public final class ImageStore {
             }
             try verify()
             guard case .found(let entry) = stagedEntry(tmp), isHeld(dst, entry) else { throw Failure.destinationChanged }
-            if renameatx_np(fd, tmp, fd, candidate, UInt32(RENAME_EXCL)) == 0 { return candidate }
+            if DevEnvironment.checksEnabled { Self.afterVerify?() }
+            if renameatx_np(fd, tmp, fd, candidate, UInt32(RENAME_EXCL)) == 0 {
+                // "images" can have been moved out between the check above and the rename, which follows the held
+                // folder: the file just published there is taken back.
+                do { try verify() } catch {
+                    removeStaged(candidate, held: dst)
+                    throw error
+                }
+                return candidate
+            }
             let err = errno
             // Taken meanwhile: the next free name is tried.
             guard err == EEXIST else { throw Self.posix(candidate, err) }

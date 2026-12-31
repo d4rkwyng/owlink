@@ -83,6 +83,12 @@ public struct OwlCardRecheck: Sendable {
         } ?? proposals
         return OwlEditProposal.refresh(live, text: ns, generation: generation, readOnly: false).states
     }
+
+    /// The proposals to keep from now on, each with its selection where it is in `text` (`OwlEditProposal.following`).
+    public func followed() -> [OwlEditProposal] {
+        let ns = text as NSString
+        return proposals.map { $0.following(text: ns, generation: generation) }
+    }
 }
 
 /// Runs the rechecks of one panel's cards: a short text at once, a long one off the main thread, one at a time.
@@ -98,20 +104,20 @@ public final class OwlCardChecker {
     public init() {}
 
     /// `make` is called when the check starts (nil: nothing to check any more). `deliver` gets the states with what
-    /// they were worked out for: the document may have changed since.
+    /// they were worked out for (the document may have changed since), and the proposals to keep (`followed`).
     public func check(script: (any OwlScriptSyntaxChecker)?, _ make: @escaping @MainActor () -> OwlCardRecheck?,
-                      deliver: @escaping @MainActor (OwlCardRecheck, [OwlEditProposal.ApplyState]) -> Void) {
+                      deliver: @escaping @MainActor (OwlCardRecheck, [OwlEditProposal.ApplyState], [OwlEditProposal]) -> Void) {
         if running { again = { [weak self] in self?.check(script: script, make, deliver: deliver) }; return }
         guard let job = make() else { return }
-        if (job.text as NSString).length <= Self.inlineLimit { deliver(job, job.states(script: script)); return }
+        if (job.text as NSString).length <= Self.inlineLimit { deliver(job, job.states(script: script), job.followed()); return }
         running = true
         queue.async { [weak self] in
-            let states = job.states(script: script)
+            let states = job.states(script: script), followed = job.followed()
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.running = false
-                    deliver(job, states)
+                    deliver(job, states, followed)
                     if let next = self.again { self.again = nil; next() }
                 }
             }
