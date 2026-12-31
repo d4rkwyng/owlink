@@ -942,10 +942,10 @@ public enum OwlChatRunner {
                                                           1...max(1, req.snapshot.countedLines)])
             }
             // Quotes, and in a summary numbers and names, must be in what the
-            // model was given; a miss is listed after the answer (`OwlGrounding`).
+            // model was given; a miss is listed (`OwlGrounding`).
             shown = OwlGrounding.check(shown, source: groundingSource(req, messages: messages, proposals: proposals), facts: req.action == .summarise,
                                        ignoring: [req.snapshot.fileName ?? "", Language(rawValue: req.snapshot.language)?.displayName ?? ""],
-                                       codeDocument: !req.prose).text
+                                       codeDocument: !req.prose, claimsFirst: req.reviewPartHeader == nil).text
         }
         // "No problems" gets a second look (eval-02), after the checks above: a correction isn't in the document.
         if OwlProblemsSecondLook.applies(req), toolbox.proposals.isEmpty, OwlProblemsSecondLook.claimsNone(shown) {
