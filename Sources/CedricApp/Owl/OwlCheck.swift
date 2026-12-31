@@ -219,7 +219,7 @@ enum OwlCheck {
                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) else { continue }
             if t == .keyDown, !mods.contains(.command) {
                 w.sendEvent(e)
-            } else if t == .keyDown, NSApp.keyWindow == nil || mods == [.command, .shift] {
+            } else if t == .keyDown, NSApp.keyWindow == nil || mods.isSuperset(of: [.command, .shift]) {
                 guard let item = menuItem(NSApp.mainMenu, chars, mods), let action = item.action else {
                     check(false, "menu item for ⌘\(chars)"); continue
                 }

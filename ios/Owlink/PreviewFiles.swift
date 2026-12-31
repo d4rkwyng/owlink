@@ -234,16 +234,17 @@ final class PreviewFolderGrants {
         saved.append(b)
         let dropped = saved.dropLast(Self.maxKept)
         defaults.set(Array(saved.suffix(Self.maxKept)), forKey: Self.key)
-        let keep = PreviewGrantSet.resolvedPath(url)
-        var out: [String] = []
-        for data in dropped {
+        guard !dropped.isEmpty else { return [] }
+        func path(_ data: Data) -> String? {
             var stale = false
-            guard let old = try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
-            let path = PreviewGrantSet.resolvedPath(old)
-            guard path != keep else { continue }
-            out.append(path)
+            return (try? URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)).map(PreviewGrantSet.resolvedPath)
         }
-        return out
+        // A folder renamed and granted again has two bookmarks that lead to it: it stays while either is kept
+        // (astra-425).
+        let out = dropped.compactMap(path).filter { $0 != PreviewGrantSet.resolvedPath(url) }
+        guard !out.isEmpty else { return [] }
+        let kept = Set(saved.suffix(Self.maxKept).compactMap(path))
+        return out.filter { !kept.contains($0) }
     }
 
     /// Tests: the kept URLs, and those with a recorded grant.

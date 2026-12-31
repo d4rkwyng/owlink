@@ -159,6 +159,35 @@ final class PreviewRichTests: XCTestCase {
         XCTAssertNotNil(reloaded.root(for: folders[PreviewFolderGrants.maxKept]))
     }
 
+    /// astra-425: a folder renamed and granted again has two bookmarks that lead to it. When the older one falls out
+    /// of the list, the folder keeps its grant.
+    func testARenamedFoldersOldBookmarkDoesNotEndItsNewGrant() throws {
+        let fm = FileManager.default
+        let suite = "cedric-tests-grants-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func folder(_ name: String) throws -> URL {
+            let f = fm.temporaryDirectory.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true)
+            try fm.createDirectory(at: f, withIntermediateDirectories: true)
+            temps.append(f)
+            return f
+        }
+        let grants = PreviewFolderGrants(defaults: defaults)
+        let notes = try folder("notes")
+        XCTAssertTrue(grants.add(notes))
+        let research = fm.temporaryDirectory.appendingPathComponent("research-\(UUID().uuidString)", isDirectory: true)
+        try fm.moveItem(at: notes, to: research)
+        temps.append(research)
+        XCTAssertTrue(grants.add(research))
+        for k in 2..<PreviewFolderGrants.maxKept { XCTAssertTrue(grants.add(try folder("other-\(k)"))) }
+        XCTAssertEqual((defaults.array(forKey: "previewFolderGrants") as? [Data])?.count, PreviewFolderGrants.maxKept)
+        XCTAssertTrue(grants.add(try folder("last")), "the bookmark made before the rename falls out")
+        XCTAssertNotNil(grants.root(for: research), "its own bookmark is still kept")
+        // GUARD: when that one falls out too, the folder is let go.
+        XCTAssertTrue(grants.add(try folder("one more")))
+        XCTAssertNil(grants.root(for: research))
+    }
+
     /// astra-224: a granted folder that was away when Owlink started (a drive, a Files provider) stayed
     /// without its grant until the next launch.
     func testAGrantThatWasAwayIsTriedAgain() throws {

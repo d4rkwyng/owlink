@@ -240,7 +240,18 @@ final class RegexFindTests: XCTestCase {
     func testManyMatchesAreDeliveredInChunks() async throws {
         let editor = editor(String(repeating: "ab\n", count: 3000))
         let session = try session(editor)
+        var batches: [Int] = []
+        var turns = 0, turnOfLast = -1, sameTurn = false
+        editor.regexFind.delivered = { n in
+            batches.append(n)
+            sameTurn = sameTurn || turns == turnOfLast
+            turnOfLast = turns
+            DispatchQueue.main.async { turns += 1 }
+        }
         try await search(session, "b$", FindTestOptions(), expecting: 3000)
+        XCTAssertGreaterThan(batches.count, 1)
+        XCTAssertTrue(batches.allSatisfy { $0 <= RegexFind.chunk }, "\(batches)")
+        XCTAssertFalse(sameTurn, "each batch has a turn of the main thread of its own")
     }
 
     func testEmptyDocumentAndEmptyQuery() async throws {
