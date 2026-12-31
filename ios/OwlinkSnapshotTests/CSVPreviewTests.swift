@@ -313,6 +313,7 @@ final class CSVPreviewTests: XCTestCase {
         let editor = show(doc, pad: true)
         let window = try XCTUnwrap(editor.view.window)
         let wide = window.frame.size
+        editor.hideKeyboardButton.isHidden = false // as while typing: the fullest the line gets without a word count
         for width in [320, wide.width, 320] {
             window.frame.size.width = width
             window.layoutIfNeeded()

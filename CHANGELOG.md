@@ -8,6 +8,13 @@ are its section below (`Scripts/changelog-section.sh`).
 
 Merged since the last release; ships in the next update.
 
+### Changed
+- **Ask Cedric:** When an answer quotes something your document doesn't say, the warning comes before the answer, not after it.
+
+### Fixed
+- **Ask Cedric:** A quote that differs only in a capital, in quote marks, or in words left out as "…" is no longer reported as not found.
+- **Status line (iPad):** In the narrowest window, the language, the encoding and the line number are no longer cut off while you type.
+
 ## [0.8.1] - 2026-12-31
 
 ### Added
