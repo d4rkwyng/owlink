@@ -63,8 +63,8 @@ final class HTMLPreviewIOSTests: XCTestCase {
         for (size, name) in sizes {
             let e = try editor(text, ext: "html", size: size)
             XCTAssertFalse(e.previewOn, "the text opens first")
-            XCTAssertTrue(e.navigationItem.trailingItemGroups.flatMap(\.barButtonItems).contains { $0.accessibilityIdentifier == "editor.preview" }
-                          || e.navigationItem.rightBarButtonItems?.contains { $0.accessibilityIdentifier == "editor.preview" } == true, "\(name): the eye")
+            let bar = (e.navigationItem.rightBarButtonItems ?? []) + (e.navigationItem.pinnedTrailingGroup?.barButtonItems ?? [])
+            XCTAssertTrue(bar.contains { $0.accessibilityIdentifier == "editor.preview" }, "\(name): the eye")
             XCTAssertTrue(e.canPerformAction(#selector(EditorViewController.togglePreview), withSender: nil))
             e.togglePreview()
             let p = try XCTUnwrap(e.preview)
