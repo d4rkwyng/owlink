@@ -844,14 +844,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             undoItem.visibilityPriority = .standard
             redoItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.standard.rawValue + 1)
             for i in [find, saveItem] { i.visibilityPriority = .high }
-            // HTML and SVG: the eye before Find, or an iPhone's bar has only
-            // Find and Edit and the picture is hard to find. Find is in the ••• menu too. Save (when shown) stays before it.
-            if document.language.language == .html, let eye = items.first(where: { $0.accessibilityIdentifier == "editor.preview" }) {
-                eye.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 1)
-                saveItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 2)
-            }
             // Edit / Done above all: the way out of read mode (iPhone's default).
-            editItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 3)
+            editItem.visibilityPriority = UIBarButtonItemVisibilityPriority(rawValue: UIBarButtonItemVisibilityPriority.high.rawValue + 1)
         }
         // Undo and Redo first (leading), then Save, Find, Preview, and
         // Edit / Done at the trailing end.
@@ -862,13 +856,18 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             // rows (no history row there, Codex b18 re-check 2).
             navigationItem.pinnedTrailingGroup = historyGroup(edit)
         } else {
-            // An iPhone without priorities (before iOS 27): Edit / Done
-            // pinned alone. Among the others iOS 26 put it last in the •••
-            // menu, and a file opened read-only showed no way to edit it.
-            let pinned = Self.pinsEdit ? edit : nil
-            navigationItem.pinnedTrailingGroup = pinned.map { UIBarButtonItemGroup(barButtonItems: [$0], representativeItem: nil) }
+            // An iPhone and a file with a preview: the eye and Edit / Done
+            // pinned, so UIKit shortens a long name in the title instead of
+            // moving the eye to the ••• menu, whatever the priorities
+            // ("README.md" was long enough). Without a preview, before iOS
+            // 27 (no priorities): Edit / Done pinned alone. Among the others
+            // iOS 26 put it last in the ••• menu, and a file opened
+            // read-only showed no way to edit it.
+            let eye = WindowSupport.isPhone ? items.firstIndex { $0.accessibilityIdentifier == "editor.preview" }.map { items.remove(at: $0) } : nil
+            let pinned = [eye, eye != nil || Self.pinsEdit ? edit : nil].compactMap { $0 }
+            navigationItem.pinnedTrailingGroup = pinned.isEmpty ? nil : UIBarButtonItemGroup(barButtonItems: pinned, representativeItem: nil)
             items.insert(contentsOf: [undoItem, redoItem], at: 0)
-            if let edit, pinned == nil { items.append(edit) }
+            if let edit, !pinned.contains(edit) { items.append(edit) }
         }
         navigationItem.rightBarButtonItems = items.reversed()
         updateEdited()

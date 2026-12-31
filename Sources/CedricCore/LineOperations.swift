@@ -110,9 +110,8 @@ public enum LineOperations {
         var b = text.substring(with: block)
         var a = text.substring(with: above)
         if !endsWithNewline(block, text) {
-            // Moving the last line up: it gains a newline, the line above loses its own.
-            b += "\n"
-            a.removeLast()
+            // Moving the last line up: it takes the line above's break (hunt30-30: that may be U+2028).
+            b.append(a.removeLast())
         }
         let span = NSRange(location: above.location, length: NSMaxRange(block) - above.location)
         return TextEdit(range: span, replacement: b + a,
@@ -127,13 +126,14 @@ public enum LineOperations {
         var b = text.substring(with: block)
         var a = text.substring(with: below)
         if !endsWithNewline(below, text) {
-            // The line below is the last one, without a newline.
-            a += "\n"
-            b.removeLast()
+            // The line below is the last one, without a break: it takes the moved lines' last one.
+            a.append(b.removeLast())
         }
         let span = NSRange(location: block.location, length: NSMaxRange(below) - block.location)
+        let start = sel.location + (a as NSString).length
+        // The moved lines may have given their last break away.
         return TextEdit(range: span, replacement: a + b,
-                        selection: NSRange(location: sel.location + (a as NSString).length, length: sel.length))
+                        selection: NSRange(location: start, length: min(sel.length, NSMaxRange(span) - start)))
     }
 
     /// The range Delete Line and Cut Line remove: the selected lines with

@@ -39,6 +39,18 @@ private let astra24LineBreaks = ["\u{2028}", "\u{2029}", "\u{0085}", "\r"]
         #expect(apply(edit, t) == "aaa\(sep)ccc")
     }
 
+    /// hunt30-30: the last line has no break, and the one it takes over became a newline.
+    @Test(arguments: astra24LineBreaks)
+    func hunt30MoveKeepsTheSeparator(_ sep: String) throws {
+        let t = "aaa\nbbb\(sep)ccc", moved = "aaa\nccc\(sep)bbb"
+        let down = try #require(LineOperations.moveDown(r(4, 4), in: t as NSString))
+        #expect(apply(down, t) == moved)
+        #expect(down.selection == r(8, 3), "the moved line, which ends the text now")
+        let up = try #require(LineOperations.moveUp(r(9), in: t as NSString))
+        #expect(apply(up, t) == moved)
+        #expect(up.selection == r(5))
+    }
+
     // MARK: Guards (already hold when only U+000A counts as a break)
 
     @Test func astra24DeleteLFRemovesOnlyThatLine() {

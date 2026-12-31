@@ -285,6 +285,35 @@ final class OwlinkUITests: XCTestCase {
         field.typeText("hoot")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'of'")).firstMatch.waitForExistence(timeout: 5))
     }
+
+    /// A file with a preview shows the eye on an iPhone's bar itself, beside
+    /// Edit, not only in the ••• menu, however long its name (UIKit moved
+    /// the eye there for "README.md").
+    func testTheEyeIsOnTheIPhonesBar() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "an iPad's bar has room for every button")
+        for name in ["README.md", "front-matter.md"] {
+            let app = launch(name, fresh: true)
+            _ = editor(app)
+            let eye = app.navigationBars.buttons["editor.preview"], edit = app.navigationBars.buttons["editor.edit"]
+            let there = eye.waitForExistence(timeout: 5)
+            func shoot(_ what: String) {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "eye-bar-\(name)-\(what)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+            shoot("text")
+            XCTAssertTrue(there && eye.isHittable, "\(name): no eye on the iPhone's bar")
+            XCTAssertTrue(edit.exists && edit.isHittable, "\(name): no Edit on the iPhone's bar")
+            guard there else { continue }
+            eye.tap()
+            XCTAssertTrue(app.webViews["editor.previewWeb"].waitForExistence(timeout: 10), "\(name): the eye didn't open the preview")
+            shoot("preview")
+            XCTAssertTrue(eye.exists && eye.isHittable, "\(name): no eye to close the preview with")
+            app.terminate()
+        }
+    }
+
     /// A file opens read-only on an iPhone: Edit, then Done, is on the bar
     /// itself at every text size, also before iOS 27, where the bar's
     /// buttons have no priorities (iOS 26 moved Edit to the end of the •••

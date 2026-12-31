@@ -1088,8 +1088,9 @@ set; every other language returns none.
   the link colour, for a toggle that is on): the system's template grey
   fell under 3:1 on the light and Tankard bars. `ThemeTests` checks both
   at 3:1 against `statusBar` in every theme. The bar is an accessibility
-  toolbar; buttons carry their command's name and the preview toggle an
-  on/off value. An `NSStackView` with leading and trailing gravity, so it
+  toolbar; buttons carry their command's name (a toggle also an on/off
+  value). The preview's eye isn't here: it is a title bar accessory
+  (`PreviewEye.swift`), with a second one in the status bar for full screen. An `NSStackView` with leading and trailing gravity, so it
   mirrors in right-to-left layouts.
 - **The commands.** `MarkdownBlocks` (CedricCore, `MarkdownBlocksTests`):
   heading, bulleted and numbered list, quote, code block, table and image
@@ -1105,7 +1106,7 @@ set; every other language returns none.
 
 Checks: `CEDRIC_CHECK=contextbar` (`ContextBarCheck.swift`,
 `Scripts/contextbar-check.sh`, also in tools-check.sh) clicks the buttons
-with mouse events, uses ⌘1–3 and ⌘Z, the pull-down, the preview toggle,
+with mouse events, uses ⌘1–3 and ⌘Z, the pull-down, the title bar's eye,
 the Image button with injected picks (one and two files, a name clash,
 Cancel, untitled),
 VoiceOver press and labels, both themes and RTL, and times keystrokes in
