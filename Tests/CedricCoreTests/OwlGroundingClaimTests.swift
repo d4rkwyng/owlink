@@ -60,6 +60,31 @@ import Testing
         #expect(Self.check("It says `disabled: true`.", Self.letter).missing == ["disabled: true"])
     }
 
+    /// Parts around the dots come in the document's order, and a part doesn't start inside a word or number.
+    @Test func partsOfAQuoteKeepTheirOrder() {
+        let release = OwlGrounding.Source(["version 1.2.3 is the current release\n"])
+        #expect(Self.check("It says \"version 1...3 is the current release\".", release).missing.count == 1)
+        #expect(Self.check("It says \"version … is the current release\".", release).missing.isEmpty)
+        #expect(Self.check("It says \"we were back by 15:40 … the bus home was the 47\".", Self.letter).missing.count == 1)
+        #expect(Self.check("It says \"the bus home was the 47 … back by 15:40\".", Self.letter).missing.isEmpty)
+    }
+
+    @Test func anOpeningWordOrAQuoteFirstIsStillAClaim() {
+        for a in ["No, the letter says \"we were back by 16:40\" at the end.",
+                  "For example, the file says \"we were back by 16:40\" there.",
+                  "According to line 2, \"we were back by 16:40\" is the time.",
+                  "\"we were back by 16:40\" is what line 2 says.",
+                  "- \"we were back by 16:40\" appears on line 2."] {
+            #expect(Self.check(a, Self.letter).text.hasPrefix(OwlGrounding.claimPrefix), "\(a)")
+        }
+        for a in ["Note: \"The March rent is still outstanding\" is clearer.",
+                  "Include \"The March rent is still outstanding\" in the reply.",
+                  "Here is a draft that has \"The March rent is still outstanding\" as the opening.",
+                  "\"The March rent is still outstanding\" is clearer than what line 2 says."] {
+            #expect(Self.check(a, Self.letter).text.hasPrefix(a), "\(a)")
+        }
+    }
+
     @Test func aSummarysNumbersStayAfterTheAnswer() {
         let r = OwlGrounding.check("It says \"the bus was very late\", and lists 62 patients.", source: Self.letter, facts: true, claimsFirst: true)
         #expect(r.text.hasPrefix("\(OwlGrounding.claimPrefix) \"the bus was very late\"."))
