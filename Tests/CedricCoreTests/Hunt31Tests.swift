@@ -34,7 +34,7 @@ import Testing
         let t = "b\na\(soft)tail\nend\n"
         #expect(try apply(.sortAscending, t, from: "b", to: "a") == "a\(soft)tail\nb\nend\n")
         #expect(try apply(.reverseLines, t, from: "b", to: "a") == "a\(soft)tail\nb\nend\n")
-        #expect(try apply(.reverseLines, "head\(soft)b\na\n", from: "b", to: "a") == "a\nhead\(soft)b\n")
+        #expect(try apply(.reverseLines, "x\(soft)b\na\n", from: "b", to: "a") == "a\nx\(soft)b\n")
     }
 
     @Test func ordinaryLinesAreAsBefore_GUARD() {
