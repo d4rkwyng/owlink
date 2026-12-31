@@ -106,6 +106,22 @@ final class LaunchDraftsAllOfferedTests: XCTestCase {
         XCTAssertTrue(alerts.isEmpty, "each draft is offered once")
     }
 
+    /// FIX: another file took the path while the alert was up, and Restore put the draft into it.
+    func testRestoreLooksAgainAtTheFileThatIsThere() throws {
+        let url = try leaveDraft("first.txt", text: "first draft\n", age: 10)
+        let b = browser()
+        let alert = try nextAlert(titled: "first.txt")
+        let other = folder.appendingPathComponent("other.txt")
+        try Data("from another device\n".utf8).write(to: other)
+        _ = try FileManager.default.replaceItemAt(url, withItemAt: other)
+        try tap("Restore", in: alert)
+        let next = try nextAlert(titled: "file that was at this path")
+        XCTAssertTrue(next.actions.contains { $0.title == "Copy Text" })
+        XCTAssertNil(b.presentedViewController)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "from another device\n")
+        XCTAssertEqual(draft(url)?.text, "first draft\n", "the draft is kept")
+    }
+
     /// FIX: a file that is there but can't be opened (offline in iCloud, say) said only that it couldn't be
     /// opened, and there was no way to the draft's text. Nor were the other drafts offered.
     func testADraftWhoseFileCannotBeOpenedCanBeCopiedAndIsKept() throws {

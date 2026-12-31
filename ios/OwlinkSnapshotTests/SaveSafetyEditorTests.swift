@@ -314,6 +314,48 @@ final class SaveSafetyEditorTests: XCTestCase {
         XCTAssertFalse(wroteOnMain.value)
     }
 
+    /// FIX: a large copy confirmed for the "isn’t saved" alert could land after a draft made later, and replace it.
+    func testALargeConfirmedCopyNeverReplacesALaterDraft() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("order-\(UUID().uuidString).txt")
+        try Data("x".utf8).write(to: url)
+        let doc = TextDocument(fileURL: url), path = url.standardizedFileURL.path
+        addTeardownBlock { SaveSafetyStores.recovery.clear(documentPath: path); try? FileManager.default.removeItem(at: url) }
+        doc.updateChangeCount(.done)
+        let big = String(repeating: "a", count: RecoveryClose.mainThreadWriteLimit + 1)
+        var text = big
+        let writer = RecoveryWriter(document: doc, snapshot: { text })
+        // The threads the write used to start on are all busy.
+        let free = DispatchSemaphore(value: 0)
+        for _ in 0..<200 { DispatchQueue.global(qos: .userInitiated).async { _ = free.wait(timeout: .now() + 1) } }
+        var kept: Bool?
+        writer.confirmCopy { kept = $0 }
+        text = big + "typed later"
+        writer.writeNow()
+        for _ in 0..<200 { free.signal() }
+        let deadline = Date().addingTimeInterval(20)
+        while kept == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        SaveSafetyStores.flush()
+        XCTAssertEqual(kept, true)
+        XCTAssertEqual(SaveSafetyStores.recovery.read(documentPath: path)?.text.hasSuffix("typed later"), true)
+    }
+
+    /// FIX: the editor took keys for one more turn after a reload of the changed file began, and the reload dropped them.
+    func testAReloadStopsTypingAtOnce() throws {
+        let e = try editor(bytes: "one\r\ntwo\n", language: .plain)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(e.textView.isEditable)
+        e.document.disableEditing()
+        XCTAssertFalse(e.textView.isEditable)
+        // Allowed and stopped again before the main thread got to the first: stopped.
+        e.document.enableEditing()
+        e.document.disableEditing()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertFalse(e.textView.isEditable)
+        e.document.enableEditing()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        XCTAssertTrue(e.textView.isEditable)
+    }
+
     /// astra-57: an edit undone back to the file's text left its recovery
     /// copy, which the next launch after a crash offered as unsaved work.
     func testUndoingBackToTheFileRemovesTheRecoveryCopy() throws {

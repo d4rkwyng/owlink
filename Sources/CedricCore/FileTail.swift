@@ -64,6 +64,8 @@ public final class FileTail: @unchecked Sendable {
     /// Tests only (debug builds): runs on `queue` just before a reset read, to
     /// stand in for a slow one. A hook that blocks must use a timed wait.
     var resetReadHook: (@Sendable () -> Void)?
+    /// The same, before what was appended is read.
+    var appendReadHook: (@Sendable () -> Void)?
     #endif
     /// A truncation or replacement was seen and its reset read failed:
     /// the next check resets whatever the size is then. 0.5.4 before
@@ -426,9 +428,15 @@ public final class FileTail: @unchecked Sendable {
             // with the new ones, through this descriptor, as they are now.
             let start = offset - heldCount
             try fh.seek(toOffset: start)
-            // Shorter than what was read (cut since the fstat): the next
-            // check resets.
-            guard let bytes = try fh.read(upToCount: Int(size - start)), UInt64(bytes.count) > heldCount else { return }
+            #if DEBUG
+            appendReadHook?()
+            #endif
+            // Shorter than the fstat said (cut since, and perhaps written anew): no append, the file is read again.
+            guard let bytes = try fh.read(upToCount: Int(size - start)), UInt64(bytes.count) == size - start else {
+                resetPending = true
+                check()
+                return
+            }
             // A BOM written to a file of which nothing is shown yet
             // (followed empty, or a reset to nothing): that version's own
             // BOM, so the whole file is read as a reset, which decodes it
@@ -587,7 +595,7 @@ public final class FileTail: @unchecked Sendable {
 /// Why Follow stopped, as the notice tells the user (the tab says which of
 /// these it was; FileTail.stopReason maps a changed basis field to one).
 public enum FollowStop: Equatable, Sendable {
-    case savedElsewhere, movedOrRenamed, reopenedInEncoding, encodingChanged, madeEditable
+    case savedElsewhere, movedOrRenamed, reopenedInEncoding, encodingChanged, lineEndingsChanged, madeEditable
 
     public var message: String {
         switch self {
@@ -595,6 +603,7 @@ public enum FollowStop: Equatable, Sendable {
         case .movedOrRenamed: return String(localized: "Follow stopped: the file was moved or renamed.")
         case .reopenedInEncoding: return String(localized: "Follow stopped: the file was reopened in another encoding.")
         case .encodingChanged: return String(localized: "Follow stopped: the encoding was changed.")
+        case .lineEndingsChanged: return String(localized: "Follow stopped: the line endings were changed.")
         case .madeEditable: return String(localized: "Follow stopped: the tab was made editable.")
         }
     }

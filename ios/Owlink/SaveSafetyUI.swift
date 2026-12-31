@@ -224,6 +224,9 @@ extension EditorViewController {
     private let store: (RecoveryRecord) -> Void
     /// The close-time write: returns only once the record is on disk, and throws if it isn't.
     private let confirm: @Sendable (RecoveryRecord) throws -> Void
+    /// The same, called on the recovery queue: a large copy is queued there at once, so a draft written after it can't
+    /// be replaced by it.
+    private let confirmQueued: @Sendable (RecoveryRecord) throws -> Void
     /// Told on the main queue when a draft write fails (true) and when a later one succeeds (false) (astra-15).
     var onDraftWriteFailureChanged: ((Bool) -> Void)?
     /// The last draft write failed: the recovery copy may be missing or stale.
@@ -262,6 +265,9 @@ extension EditorViewController {
             if let write { write(record); return }
             let store = SaveSafetyStores.recovery
             try SaveSafetyStores.queue.sync { try store.write(record) }
+        }
+        self.confirmQueued = confirm ?? { record in
+            if let write { write(record) } else { try SaveSafetyStores.recovery.write(record) }
         }
         draftResults.writer = self
     }
@@ -310,15 +316,14 @@ extension EditorViewController {
     func confirmCopy(done: @escaping (Bool) -> Void) {
         guard !stopped, let doc = document, doc.hasUnsavedChanges else { done(false); return }
         let record = makeRecord(doc)
-        let confirm = self.confirm
-        func kept() -> Bool { RecoveryClose.keepCopy(of: record, write: confirm) == .dismiss }
         if RecoveryClose.writesOffMain(record) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                let ok = kept()
+            let confirm = confirmQueued
+            SaveSafetyStores.queue.async(qos: .userInitiated) {
+                let ok = RecoveryClose.keepCopy(of: record, write: confirm) == .dismiss
                 DispatchQueue.main.async { MainActor.assumeIsolated { if ok { self.lastWrite = self.now(); self.clearMovedFrom() }; done(ok) } }
             }
         } else {
-            let ok = kept()
+            let ok = RecoveryClose.keepCopy(of: record, write: confirm) == .dismiss
             if ok { lastWrite = now(); clearMovedFrom() }
             done(ok)
         }
@@ -386,8 +391,8 @@ extension EditorViewController {
         }
         timer?.invalidate()
         timer = nil
-        let confirm = self.confirm
-        DispatchQueue.global(qos: .userInitiated).async {
+        let confirm = confirmQueued
+        SaveSafetyStores.queue.async(qos: .userInitiated) {
             let outcome = RecoveryClose.keepCopy(of: record, write: confirm)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
@@ -575,6 +580,12 @@ extension EditorViewController {
         }
         let a = alert(for: r) { restore in
             if restore {
+                // The alert may have been up for long: another file (a newer version from iCloud, say) may be there now.
+                guard r.canRestore(into: url) else {
+                    endAccess()
+                    notFound(r, from: browser) { offer(rest, from: browser) }
+                    return
+                }
                 // The next ones once this is dealt with (after the editor, if one opens).
                 waiting = rest
                 restoring = true

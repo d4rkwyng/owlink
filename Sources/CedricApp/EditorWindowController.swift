@@ -1339,7 +1339,7 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             return
         }
         // Only an accepted conversion ends Follow: a refused one changed nothing.
-        enforceFollowRule(encoding: enc, encodingChange: .encodingChanged)
+        enforceFollowRule(encoding: enc, rereads: true, encodingChange: .encodingChanged)
         let old = doc.format, chosen = doc.encodingChosen, mark = doc.formatMark
         doc.encoding = enc
         doc.encodingGuessed = false
@@ -1399,6 +1399,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             doc.lineBreaks = nil
             return
         }
+        // The next line of a followed file would count as a save, and the conversion with it.
+        enforceFollowRule(rereads: true, encodingChange: .lineEndingsChanged)
         doc.lineEnding = le
         doc.lineBreaks = nil
         markConverted()
@@ -1421,7 +1423,8 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate, NSText
             MainActor.assumeIsolated {
                 guard let self else { return }
                 let now = self.doc.format, nowMark = self.doc.formatMark, nowChosen = self.doc.encodingChosen
-                self.enforceFollowRule(encoding: format.encoding, encodingChange: .encodingChanged)
+                self.enforceFollowRule(encoding: format.encoding, rereads: true,
+                                       encodingChange: format.encoding == self.doc.encoding ? .lineEndingsChanged : .encodingChanged)
                 self.doc.restore(format)
                 if let chosen { self.doc.encodingChosen = chosen }
                 self.doc.noteFormatRestored(to: mark)

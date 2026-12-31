@@ -787,17 +787,24 @@ final class TextDocument: UIDocument {
         finishedHandlingError(error, recovered: false)
     }
 
+    /// Counts the times editing was stopped at once: an `enableEditing` from before then doesn't allow it again.
+    private var editingStops = 0
+
     /// The default "does nothing": the editor makes the text read-only.
     override func disableEditing() {
         super.disableEditing()
+        // At once: a key pressed before the next turn would go into text the reload is about to replace.
         let f = onEditingAllowed
-        DispatchQueue.main.async { f?(false) }
+        guard Thread.isMainThread else { return DispatchQueue.main.async { f?(false) } }
+        editingStops += 1
+        f?(false)
     }
 
     override func enableEditing() {
         super.enableEditing()
-        let f = onEditingAllowed
-        DispatchQueue.main.async { f?(true) }
+        // After `onReload`, which is waiting too; not if editing was stopped again meanwhile.
+        let stops = editingStops, f = onEditingAllowed
+        DispatchQueue.main.async { if stops == self.editingStops { f?(true) } }
     }
 
     /// UIDocument reverts when the file changed elsewhere, which discards

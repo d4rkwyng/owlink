@@ -116,6 +116,7 @@ import Testing
         #expect(FollowStop.savedElsewhere.message == "Follow stopped: the file was saved elsewhere.")
         #expect(FollowStop.movedOrRenamed.message == "Follow stopped: the file was moved or renamed.")
         #expect(FollowStop.reopenedInEncoding.message == "Follow stopped: the file was reopened in another encoding.")
+        #expect(FollowStop.lineEndingsChanged.message == "Follow stopped: the line endings were changed.")
         #expect(FollowStop.madeEditable.message == "Follow stopped: the tab was made editable.")
     }
 

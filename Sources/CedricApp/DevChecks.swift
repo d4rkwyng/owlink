@@ -737,6 +737,20 @@ enum DevChecks {
             fh.closeFile()
         }
         var steps: [Step] = []
+        // A conversion while following ends Follow: the next line would mark it saved, though nothing was written.
+        for (name, convert) in [("line endings", { tab.convertLineEndingsWithUndo(to: .crlf) }),
+                                ("encoding", { tab.convertEncoding(to: .utf8BOM) })] as [(String, () -> Void)] {
+            steps.append(sync {
+                tab.window?.makeKeyAndOrderFront(nil)
+                tab.toggleFollow()
+                expect(tab.isFollowing, "following, to convert the \(name)")
+                convert()
+                expect(!tab.isFollowing && tab.doc.isDirty, "converting the \(name) ends Follow, and the tab is unsaved")
+                tab.textView.undoManager?.undo()
+            })
+            steps.append({ next in DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { next() } })
+            steps.append(sync { expect(!tab.doc.isDirty, "the \(name) undone: clean again") })
+        }
         let steps1: [Step] = [
             sync {
                 tab.window?.makeKeyAndOrderFront(nil)

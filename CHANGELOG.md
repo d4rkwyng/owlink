@@ -13,6 +13,11 @@ Merged since the last release; ships in the next update.
 
 ### Fixed
 - **Ask Cedric:** A quote that differs only in a capital, in quote marks, or in words left out as "…" is no longer reported as not found.
+- **Follow File (Mac):** Changing the line endings or the encoding of a followed file ends Follow. The next line that came in used to mark the change as saved, though the file hadn't changed.
+- **Follow File (Mac):** A log that is cut and started again at just the moment Owlink reads it is read again from its start, not added to the old text.
+- **Recovery (iPhone, iPad):** Restore checks again which file is there. If another one took its place while the question was up, your unsaved text is offered to copy, not saved over that file.
+- **Recovery (iPhone, iPad):** In a document over 2 MB, an older recovery copy can no longer replace a newer one.
+- **Changed on another device (iPhone, iPad):** The text is locked as soon as Owlink starts reading the new version, so no key you press just then is lost.
 - **Status line (iPad):** In the narrowest window, the language, the encoding and the line number are no longer cut off while you type.
 
 ## [0.8.1] - 2026-12-31

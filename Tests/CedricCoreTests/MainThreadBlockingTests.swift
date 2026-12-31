@@ -69,6 +69,31 @@ import Testing
         #expect(!tail.isWatching)
     }
 
+    /// FIX: a file cut and written anew between the look at its size and the read: what came was taken for an append.
+    @Test(.offPool) func aFileCutDuringTheReadIsReadAgainNotAppended() throws {
+        let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
+        let url = d.appendingPathComponent("a.log")
+        try "one\n".write(to: url, atomically: false, encoding: .utf8)
+        let events = Box<[FileTail.Event]>([]), cut = Box(false)
+        let tail = FileTail(url: url, offset: 4, callbackQueue: DispatchQueue(label: "tcut")) { events.value.append($0) }
+        tail.appendReadHook = {
+            guard !cut.value else { return }
+            cut.value = true
+            try? "new log\n".write(to: url, atomically: false, encoding: .utf8)
+        }
+        tail.start()
+        Thread.sleep(forTimeInterval: 0.1)
+        let fh = try FileHandle(forWritingTo: url)
+        try fh.seekToEnd()
+        try fh.write(contentsOf: Data("two, a long line\n".utf8))
+        try fh.close()
+        tail.poll()
+        Waits.poll("the new text arrived", observed: { "events=\(events.value)" }) { Self.text(events.value) == "new log\n" }
+        tail.stop()
+        #expect(cut.value)
+        #expect(!events.value.contains { if case .appended = $0 { return true } else { return false } }, "\(events.value)")
+    }
+
     @Test(.offPool) func resetStillDeliveredWithoutStop_GUARD590() throws {
         let d = try Self.dir(); defer { try? FileManager.default.removeItem(at: d) }
         let url = d.appendingPathComponent("a.log")
