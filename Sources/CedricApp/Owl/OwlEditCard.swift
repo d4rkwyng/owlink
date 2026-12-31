@@ -24,6 +24,8 @@ final class OwlEditCard: NSStackView {
     private(set) var skipButton: NSButton!
     private(set) var askAgainButton: NSButton!
     private(set) var showAllButton: NSButton!
+    /// Only when Owlink's own check is what keeps Apply off.
+    private(set) var applyAnywayButton: NSButton!
     private(set) var state: OwlEditProposal.ApplyState = .stale
 
     /// "Text changed or isn’t unique; ask again."
@@ -51,7 +53,7 @@ final class OwlEditCard: NSStackView {
     private static let markFont = NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold)
 
     init(_ p: OwlEditProposal, index: Int, of count: Int, target: AnyObject,
-         apply: Selector, skip: Selector, askAgain: Selector) {
+         apply: Selector, skip: Selector, askAgain: Selector, applyAnyway: Selector) {
         proposal = p
         let rows = p.diffLines
         diffRowTexts = rows.map(\.text)
@@ -137,9 +139,11 @@ final class OwlEditCard: NSStackView {
         skipButton = small(String(localized: "Skip"), skip)
         askAgainButton = small(String(localized: "Ask Again"), askAgain)
         askAgainButton.isHidden = true
+        applyAnywayButton = small(OwlApplyAnyway.button, applyAnyway)
+        applyAnywayButton.isHidden = true
         applyButton.isEnabled = false
         updateButtonLabels(first: p.firstLine, last: p.lastLine)
-        let buttons = NSStackView(views: [applyButton, skipButton, askAgainButton])
+        let buttons = NSStackView(views: [applyButton, skipButton, askAgainButton, applyAnywayButton])
         buttons.spacing = 6
 
         let header = NSStackView(views: [titleLabel, badgeLabel])
@@ -266,6 +270,7 @@ final class OwlEditCard: NSStackView {
         // As the title, not a label: VoiceOver read both ("Apply, Apply the change to line 3").
         applyButton.setAccessibilityTitle(String(localized: "Apply the change to \(lines)"))
         skipButton.setAccessibilityTitle(String(localized: "Skip the change to \(lines)"))
+        applyAnywayButton.setAccessibilityTitle(String(localized: "Apply the change to \(lines) anyway…"))
     }
 
     /// Where the unique match is now. The title and the Apply / Skip
@@ -314,6 +319,9 @@ final class OwlEditCard: NSStackView {
             askAgainButton.isHidden = true
         }
         applyButton.isEnabled = OwlEditReview.applyEnabled(ready: ready, needsShowAll: needsShowAll, hasShownAll: hasShownAll)
+        let refused = if case .failsValidation = s { true } else { false }
+        applyAnywayButton.isHidden = !refused
+        applyAnywayButton.isEnabled = OwlEditReview.applyEnabled(ready: refused, needsShowAll: needsShowAll, hasShownAll: hasShownAll)
         showAllButton.isHidden = !needsShowAll || hasShownAll
         var help: [String] = []
         if !staleLabel.isHidden { help.append(staleLabel.stringValue) }

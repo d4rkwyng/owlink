@@ -174,6 +174,17 @@ extension DevChecks {
             let read = (try? PropertyListSerialization.propertyList(from: now, format: nil)) as? [String: String]
             expect(PlistFile.isBinaryPlist(now.prefix(PlistFile.magic.count)) && read == ["who": "alpha"], "XML: the file is a binary list with the old value")
             expect(!xmlTab.doc.isDirty, "XML: saved")
+            // ⌘S while an input method is composing: the tab still shows what the file now says (hunt30-14).
+            if xmlTab.text.contains("alpha") {
+                xmlTab.textView.insertText("<!-- note -->", replacementRange: NSRange(location: (xmlTab.text as NSString).range(of: "<dict>").location, length: 0))
+                xmlTab.textView.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0),
+                                              replacementRange: (xmlTab.text as NSString).range(of: "alpha"))
+                expect(xmlTab.textView.hasMarkedText() && xmlTab.save(), "XML: ⌘S while composing")
+                let saved = (try? PropertyListSerialization.propertyList(from: bytes(xmlURL) ?? Data(), format: nil)) as? [String: String]
+                expect(saved == ["who": "か"], "XML: the composed text is in the file", "\(saved ?? [:])")
+                expect(!xmlTab.text.contains("note") && xmlTab.text.contains("か"), "XML: the comment the file can't hold is gone from the tab", String(xmlTab.text.suffix(120)))
+                expect(!xmlTab.doc.isDirty, "XML: saved after composing")
+            } else { expect(false, "XML: the value is shown") }
 
             var why = ""
             // The write ⌘S makes, without its sheet.

@@ -157,6 +157,16 @@ public enum MarkdownLists {
         sel.location >= 0 && sel.length >= 0 && sel.location <= text.length && sel.length <= text.length - sel.location
     }
 
+    /// The line holding offset `at`, its "\n" included. Only "\n" ends a line, as in LineIndex: `NSString.lineRange`
+    /// also ends one at U+2028, U+2029 and U+0085 (a soft break pasted from Pages, Word or a web page), and an edit
+    /// built from the lines joined with "\n" then landed a character off for each (hunt30-01).
+    static func lineRange(_ text: NSString, at: Int) -> NSRange {
+        let before = text.range(of: "\n", options: [.literal, .backwards], range: NSRange(location: 0, length: at))
+        let start = before.location == NSNotFound ? 0 : NSMaxRange(before)
+        let after = text.range(of: "\n", options: .literal, range: NSRange(location: at, length: text.length - at))
+        return NSRange(location: start, length: (after.location == NSNotFound ? text.length : NSMaxRange(after)) - start)
+    }
+
     static func lineContent(_ text: NSString, _ r: NSRange) -> NSRange {
         var len = r.length
         if len > 0, text.character(at: r.location + len - 1) == 10 { len -= 1 }
@@ -180,7 +190,7 @@ public enum MarkdownLists {
         var start = lineR.location
         var up = 0
         while start > 0, up < maxUp {
-            let r = text.lineRange(for: NSRange(location: start - 1, length: 0))
+            let r = lineRange(text, at: start - 1)
             let s = text.substring(with: lineContent(text, r))
             guard belongs(s, depth: depth, yaml: yaml) else { break }
             lines.insert(s, at: 0)
@@ -192,7 +202,7 @@ public enum MarkdownLists {
         var lastEnd = NSMaxRange(first)
         var down = 0
         while end < text.length, NSMaxRange(lineR) > first.location + first.length, down < maxDown {
-            let r = text.lineRange(for: NSRange(location: end, length: 0))
+            let r = lineRange(text, at: end)
             let c = lineContent(text, r)
             let s = text.substring(with: c)
             guard belongs(s, depth: depth, yaml: yaml) else { break }
@@ -358,7 +368,7 @@ public enum MarkdownLists {
         let yaml = language == .yaml
         let tabWidth = max(1, min(16, tabWidth))
         guard language == .markdown || yaml, valid(sel, in: text) else { return nil }
-        let lineR = text.lineRange(for: NSRange(location: sel.location, length: 0))
+        let lineR = lineRange(text, at: sel.location)
         let content = lineContent(text, lineR)
         guard NSMaxRange(sel) <= NSMaxRange(content), content.length <= maxLine else { return nil }
         let line = text.substring(with: content)
@@ -462,7 +472,7 @@ public enum MarkdownLists {
     public static func shiftItem(in text: NSString, selection sel: NSRange, right: Bool, useTabs: Bool = false, tabWidth: Int = 4) -> TextEdit? {
         let tabWidth = max(1, min(16, tabWidth))
         guard valid(sel, in: text) else { return nil }
-        let lineR = text.lineRange(for: NSRange(location: sel.location, length: 0))
+        let lineR = lineRange(text, at: sel.location)
         let content = lineContent(text, lineR)
         guard NSMaxRange(sel) <= NSMaxRange(content) else { return nil }
         let line = text.substring(with: content)

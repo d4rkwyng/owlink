@@ -484,6 +484,12 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
             self?.scheduleWritingUpdate(center: true)
             self?.scheduleEditorHighlights(selectionChanged: false)
         }
+        textView.onBackspace = { [weak self] in
+            guard let self, let folding, textView.markedTextRange == nil, textView.selectedRange.length == 0 else { return false }
+            let open = folding.state.foldsJoinedByDelete(at: textView.selectedRange.location, backward: true)
+            folding.unfold(open)
+            return !open.isEmpty
+        }
         textView.onTypewriterScroll = { [weak self] in
             guard let self, self.writing.typewriter, self.writingLargeReason == nil else { return false }
             self.updateWriting(center: true)
@@ -3984,6 +3990,8 @@ final class EditorDocumentTextView: UITextView {
     var onMarkdownPaste: (() -> Bool)?
     var onKeyboardCaretMove: (() -> Void)?
     var onTypewriterScroll: (() -> Bool)?
+    /// Backspace, before it deletes. True: it opened the closed fold that ends before the caret, and deletes nothing.
+    var onBackspace: (() -> Bool)?
     private var keyboardEdit = false
     private(set) var isPasting = false
     /// An arrow (or Home, End, Page Up / Down) key is down: selection
@@ -4061,6 +4069,7 @@ final class EditorDocumentTextView: UITextView {
     }
 
     override func deleteBackward() {
+        if onBackspace?() == true { return }
         keyboardEdit = true
         defer { keyboardEdit = false }
         super.deleteBackward()

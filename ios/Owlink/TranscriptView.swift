@@ -145,30 +145,63 @@ enum TranscriptStore {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Transcripts", isDirectory: true)
     }
 
-    /// By the recording's name, size and date: its path changes when the app is updated.
-    private static func file(for recording: URL) -> URL? {
-        guard let v = try? recording.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = v.fileSize else { return nil }
-        let key = "\(recording.lastPathComponent)|\(size)|\(Int(v.contentModificationDate?.timeIntervalSince1970 ?? 0))"
-        let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return folder.appendingPathComponent(name + ".json")
+    /// Which recording: its name, size and date, then its file number and its path. The same recording in two folders
+    /// has the first alone in common, and each keeps its own transcript (hunt30-03). A recording that is moved keeps
+    /// its number, and one that is downloaded again its path (without the ids in it that change when an app is updated).
+    private struct Key {
+        var recording: String
+        var number: String
+        var path: String
+        var file: String { "\(recording)-\(number)-\(path).json" }
+
+        init?(_ url: URL) {
+            var url = url
+            url.removeAllCachedResourceValues()
+            guard let v = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]), let size = v.fileSize else { return nil }
+            func hash(_ s: String) -> String { SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined() }
+            recording = hash("\(url.lastPathComponent)|\(size)|\(Int(v.contentModificationDate?.timeIntervalSince1970 ?? 0))")
+            number = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? NSNumber)?.stringValue ?? "0"
+            let place = url.standardizedFileURL.resolvingSymlinksInPath().pathComponents.filter { UUID(uuidString: $0) == nil }
+            path = String(hash(place.joined(separator: "/")).prefix(16))
+        }
+
+        /// Whether the stored `name` is of the same file.
+        func matches(_ name: String) -> Bool {
+            let p = name.dropLast(5).split(separator: "-").map(String.init)
+            return p.count == 3 && p[0] == recording && (p[2] == path || (number != "0" && p[1] == number))
+        }
+    }
+
+    /// The stored transcripts of this file, its own name first.
+    private static func files(for key: Key) -> [URL] {
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".json") && key.matches($0) }
+        return names.sorted { ($0 == key.file ? 0 : 1, $0) < ($1 == key.file ? 0 : 1, $1) }.map { folder.appendingPathComponent($0) }
     }
 
     /// False when it couldn't be written.
     @discardableResult
     static func keep(_ transcript: Transcript, for recording: URL) -> Bool {
-        guard let file = file(for: recording), let data = try? JSONEncoder().encode(transcript) else { return false }
+        guard let key = Key(recording), let data = try? JSONEncoder().encode(transcript) else { return false }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent(key.file)
             try data.write(to: file, options: .atomic)
+            // What it had where it was before.
+            for old in files(for: key) where old.lastPathComponent != file.lastPathComponent { try? FileManager.default.removeItem(at: old) }
             return true
         } catch { return false }
     }
 
     static func kept(for recording: URL) -> Transcript? {
-        file(for: recording).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(Transcript.self, from: $0) }
+        guard let key = Key(recording) else { return nil }
+        // Kept by an earlier version, under the recording alone: the first of its copies to be opened takes it.
+        let old = folder.appendingPathComponent(key.recording + ".json")
+        if files(for: key).isEmpty { try? FileManager.default.moveItem(at: old, to: folder.appendingPathComponent(key.file)) }
+        return files(for: key).lazy.compactMap { try? JSONDecoder().decode(Transcript.self, from: Data(contentsOf: $0)) }.first
     }
 
     static func remove(for recording: URL) {
-        if let file = file(for: recording) { try? FileManager.default.removeItem(at: file) }
+        guard let key = Key(recording) else { return }
+        for file in files(for: key) { try? FileManager.default.removeItem(at: file) }
     }
 }

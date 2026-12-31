@@ -468,7 +468,8 @@ public struct OwlEditProposal: Sendable, Equatable {
         /// The document can't be edited (read-only tab, iOS read mode).
         case readOnly
         /// The edit's validation found a hard problem (`OwlEditCheck`):
-        /// "Doesn't parse: …". Apply stays off.
+        /// "Doesn't parse: …". Apply stays off, and Apply Anyway… is offered
+        /// (the text is there and can be edited: else `.stale`, `.readOnly`).
         case failsValidation(String)
     }
 
@@ -819,6 +820,14 @@ public struct OwlEditProposal: Sendable, Equatable {
         return s
     }
 
+    /// The same edit without the validation's verdict, for Apply Anyway…: the check can be wrong, and the person
+    /// asked for the edit. A changed text or a read-only document still refuses it (`state`).
+    public var ignoringCheck: OwlEditProposal {
+        var p = self
+        p.check = .clean
+        return p
+    }
+
     /// Apply may be offered: ready, and nothing hard found by the validation.
     public func canApply(text: NSString, generation: Int, readOnly: Bool = false) -> Bool {
         if case .ready = state(text: text, generation: generation, readOnly: readOnly) { return true }
@@ -842,9 +851,14 @@ public struct OwlEditProposal: Sendable, Equatable {
 
     /// The diff rows (LineDiff) between the original and what will be inserted.
     public var diffLines: [(kind: LineDiff.RowKind, text: String)] {
-        let a = LineDiff.lines(original), b = LineDiff.lines(insertion)
+        let new = insertion
+        let a = LineDiff.lines(original)
+        var b = LineDiff.lines(new)
+        // A line break added at the end is a row of its own: it is what the edit adds (hunt30-23).
+        if new.hasSuffix("\n"), !original.hasSuffix("\n") { b.append("") }
         var out: [(LineDiff.RowKind, String)] = []
-        for row in LineDiff.rows(LineDiff.diff(a, b)) {
+        // By exact characters: "é" stored another way is a change the edit makes (hunt30-24).
+        for row in LineDiff.rows(LineDiff.diffTextWithStatus(a, b).ops) {
             switch row.kind {
             case .same: out.append((.same, a[row.left!]))
             case .removed: out.append((.removed, a[row.left!]))

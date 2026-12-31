@@ -199,10 +199,16 @@ public final class LocalAIOwlBridge {
             clock: clock, power: power,
             onOutcome: { [weak self] id, outcome in
                 Task { @MainActor in
-                    let wasAsked = token == self?.applyToken && self?.asked.remove(id) != nil
                     self?.setThinking(id, false, token: token)
                     self?.recordCheck(outcome, token: token)
-                    if wasAsked { self?.onAskedCheckEnded?(id, outcome) }
+                }
+            },
+            onAskedOutcome: { [weak self] id, outcome in
+                Task { @MainActor in
+                    guard let self, token == self.applyToken, self.asked[id] != nil else { return }
+                    self.askedEnded(id)
+                    // A newer check the user asked for ended this one: that one says how it went.
+                    if self.asked[id] == nil { self.onAskedCheckEnded?(id, outcome) }
                 }
             },
             onStart: { [weak self] ctx in
@@ -329,7 +335,7 @@ public final class LocalAIOwlBridge {
         automaticGate = nil
         preloader = nil
         lastCheck = nil
-        asked = []
+        asked = [:]
         engineTitle = nil
         #if DEBUG
         if let s = scheduler { debugRetiredSchedulers.append(DebugWeakScheduler(s)) }
@@ -395,7 +401,7 @@ public final class LocalAIOwlBridge {
         askConsentIfNeeded()
         guard wantsContext(for: context.documentID) else { return }
         // Quiet: nothing is sent, except that an edit still cancels an asked-for check.
-        guard !isQuiet() || asked.contains(context.documentID) else { return }
+        guard !isQuiet() || isAsked(context.documentID) else { return }
         #if DEBUG
         forwarded = true
         debugForwardsPending += 1
@@ -467,16 +473,22 @@ public final class LocalAIOwlBridge {
     /// an asked-for check runs: opening, saving or leaving it idle never
     /// arms a check (or loads a model) for it.
     public func wantsContext(for id: UUID) -> Bool {
-        if asked.contains(id) { return true }
+        if isAsked(id) { return true }
         return isAutomatic && !autoReviewCapped.contains(id)
     }
 
     /// Documents with an asked-for check started and not yet finished
-    /// (set at once by `checkNow`, before the scheduler's onStart arrives).
-    private var asked: Set<UUID> = []
+    /// (set at once by `checkNow`, before the scheduler's onStart arrives),
+    /// and how many: a second one ends the first, whose end comes later (hunt30-26).
+    private var asked: [UUID: Int] = [:]
+
+    private func askedEnded(_ id: UUID) {
+        guard let n = asked[id] else { return }
+        asked[id] = n > 1 ? n - 1 : nil
+    }
 
     /// The hints being delivered (`onHints`) answer a check the user asked for.
-    public func isAsked(_ id: UUID) -> Bool { asked.contains(id) }
+    public func isAsked(_ id: UUID) -> Bool { asked[id] != nil }
 
     /// The AI can be asked right now (on, not paused).
     public var canCheckNow: Bool { scheduler != nil && !paused }
@@ -491,8 +503,12 @@ public final class LocalAIOwlBridge {
     public func checkNow(_ context: OwlContext) -> Bool {
         guard HintPrompt.hasEnoughText(context.text) else { return false }
         guard let s = scheduler, !paused, !largeDocuments.contains(context.documentID) else { return false }
-        asked.insert(context.documentID)
-        Task { await s.checkNow(context) }
+        let id = context.documentID, token = applyToken
+        asked[id, default: 0] += 1
+        Task {
+            // Not started (this very text is being checked already): no end comes for it.
+            if await !s.checkNow(context), token == applyToken { askedEnded(id) }
+        }
         return true
     }
 

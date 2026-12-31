@@ -366,6 +366,13 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// while it plays; the next look finds it.
     func reloadIfChangedOnDisk() {
         guard isLoaded, !isPlaying, let known = fileModified, let mod = modificationDate, mod != known else { return }
+        // What is being made is of the old sound, and so is the transcript, which stays: it may be the only copy (hunt30-04).
+        transcription?.cancel()
+        if transcript != nil {
+            transcript?.isOfEarlierRecording = true
+            showTranscript()
+            transcriptChanged()
+        }
         load(at: time)
     }
 
@@ -405,7 +412,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         transcription = Task { [weak self] in
             let result: Result<Transcript, any Error>
             do { result = .success(try await Self.transcribe(url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
-            self?.finishTranscription(result, url: url)
+            self?.finishTranscription(Task.isCancelled ? .failure(CancellationError()) : result, url: url)
         }
     }
 
@@ -491,7 +498,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
     /// before it gets the model. The transcript stays as it is meanwhile, and
     /// if anything goes wrong.
     @objc private func findSpeakers(_ sender: Any?) {
-        guard transcription == nil, isReady, let words = transcript, words.speakers == nil else { NSSound.beep(); return }
+        guard transcription == nil, isReady, let words = transcript, words.speakers == nil, words.isOfEarlierRecording != true else { NSSound.beep(); return }
         transcriptionProblem = nil
         transcribeButton.title = String(localized: "Cancel")
         details.transcript.speakersButton.isEnabled = false
@@ -499,7 +506,7 @@ final class MediaTabController: NSWindowController, NSWindowDelegate, NSMenuItem
         transcription = Task { [weak self] in
             let result: Result<Transcript, any Error>
             do { result = .success(try await Self.label(words, url, mimeType: mimeType, tab: self)) } catch { result = .failure(error) }
-            self?.finishSpeakers(result)
+            self?.finishSpeakers(Task.isCancelled ? .failure(CancellationError()) : result)
         }
     }
 

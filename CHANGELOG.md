@@ -9,11 +9,33 @@ are its section below (`Scripts/changelog-section.sh`).
 Merged since the last release; ships in the next update.
 
 ### Added
+- **Apply Anyway… (Ask Cedric):** When Owlink's own check blocks an edit you asked Cedric for, the card now lets you apply it anyway. It asks first, and one Undo takes it back.
 - **Preview button for SVG and HTML files:** The eye in the status bar shows an SVG's picture or an HTML page beside its text, as **View › Preview › Show Preview** does. It shows on white in every theme, and a wide SVG is scaled to fit.
 - **HTML and SVG preview on iPhone and iPad:** The eye that Markdown files have is there for HTML and SVG files too. Page scripts and network access stay off.
 
 ### Fixed
 - **Saving while another program writes (Mac):** If another program writes a file at the very moment Owlink saves it, that text is no longer lost. The save stops, and Owlink says the file changed. Replace in Files does the same.
+- **Lists and tables:** Return and Tab in a Markdown list or table put the text in the right place when the list holds a soft line break pasted from another program.
+- **Recovery (iPhone, iPad):** When a document with unsaved changes is renamed or moved, its old recovery copy stays until the new one is written.
+- **Transcripts (iPhone, iPad):** The same recording in two folders keeps a transcript for each, so discarding one leaves the other.
+- **Transcripts (Mac):** When a recording changes on disk, its transcript says it is of an earlier version, and a transcription that was running stops.
+- **Speaker Names:** A damaged speaker model is downloaded again, and Cancel works while the speech model downloads (iPhone, iPad).
+- **Reflow Paragraph:** A line whose only text is a backslash stays, and so do no-break spaces.
+- **Conflicts (iPhone, iPad):** The copy of your unsaved text made before a conflict is settled keeps each line's own ending.
+- **Tags (Mac):** A note that starts with two byte-order marks keeps the tag on its first line.
+- **Fix Typos (iPhone, iPad):** After Change All in a long document, later corrections leave the insertion point where you are typing.
+- **Keep Mine (iPhone, iPad):** If the file changes once more just before your version is written, Owlink keeps that version and asks again.
+- **Unsaved text (Mac):** A draft damaged on disk is kept as it is, and Owlink says where. A crash just after Save As no longer puts an older draft on the new file.
+- **Folding:** Backspace just after a folded block opens it, and deletes nothing you can't see.
+- **Property lists (Mac):** Saving a binary property list while you are composing text shows what the file now holds.
+- **Email:** A message whose text has a file name shows its text, and an attached email opens in place when it was sent encoded.
+- **Calendar:** An event over several days that ends at midnight shows the right end day, and a repeating event stops at the time its rule says.
+- **Check Script for Risks:** A command after a comment line that ends in a backslash is checked.
+- **Zip:** An archive whose comment holds another archive's data lists the right files.
+- **Ask Cedric:** An edit card shows an added blank line, and a letter stored in another form. Apply works while you are composing text (Mac).
+- **Check with Cedric:** Asking again before the first check ends no longer loses the second one's hints in Quiet.
+- **Workbooks (iPhone, iPad):** A workbook that changes while it opens never shows its old cells as the new version.
+- **Delete Lines Matching (Mac):** It stops if an accented letter changed form while it was looking.
 
 ## [0.8.0] - 2026-12-30
 

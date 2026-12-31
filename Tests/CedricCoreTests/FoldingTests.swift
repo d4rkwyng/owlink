@@ -245,6 +245,16 @@ import Testing
         #expect(st.folds == [NSRange(location: 51, length: 5)])
     }
 
+    /// hunt30-15
+    @Test func deleteBesideAFoldOpensIt() {
+        // "head {\n" hidden 7..<11 "}\n", with a fold inside it that ends where it does.
+        let st = FoldState([NSRange(location: 7, length: 4), NSRange(location: 9, length: 2)])
+        #expect(Set(st.foldsJoinedByDelete(at: 11, backward: true)) == [NSRange(location: 7, length: 4), NSRange(location: 9, length: 2)])
+        #expect(st.foldsJoinedByDelete(at: 6, backward: false) == [NSRange(location: 7, length: 4)])
+        for p in [0, 5, 6, 7, 12, 13] { #expect(st.foldsJoinedByDelete(at: p, backward: true).isEmpty, "backward at \(p)") }
+        for p in [0, 5, 11, 12, 13] { #expect(st.foldsJoinedByDelete(at: p, backward: false).isEmpty, "forward at \(p)") }
+    }
+
     @Test func caretsSkipOrOpen() {
         // "head {\n" hidden "a\nb\n" (7..<11) "}\n"
         let st = FoldState([NSRange(location: 7, length: 4)])

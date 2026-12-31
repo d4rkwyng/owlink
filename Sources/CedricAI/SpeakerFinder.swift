@@ -15,7 +15,7 @@ public enum SpeakerFinder {
                              progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws -> [SpeakerTurn] {
         // Minutes of work for a long recording: off the main thread, behind what the user does.
         let work = Task.detached(priority: .utility) {
-            guard let folder = model.verified() else { throw ModelMissing() }
+            guard let folder = model.verifiedOrRemoved() else { throw ModelMissing() }
             let audio = try await SoundTracks(url, mimeType: mimeType, settings: [
                 AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: Voices.rate, AVNumberOfChannelsKey: 1,
                 AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])

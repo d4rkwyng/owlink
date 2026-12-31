@@ -69,6 +69,7 @@ import CedricCore
         let doc = document
         let path = doc.recoveryPath, name = doc.displayName, url = doc.fileURL
         let encoding = doc.encoding, lineEnding = doc.lineEnding
+        let breaks = doc.mixedLineEndings ? doc.currentLineBreaks : nil
         let others = v.others.map { ($0.url, $0.modificationDate, $0.localizedNameOfSavingComputer) }
         let currentDate = v.current?.modificationDate, currentDevice = v.current?.localizedNameOfSavingComputer
         let store = SaveSafetyStores.copies
@@ -80,19 +81,21 @@ import CedricCore
                 var current: Data?
                 var inner: Error?
                 NSFileCoordinator(filePresenter: doc).coordinate(readingItemAt: url, options: [], error: &readError) { u in
-                    do { current = try Data(contentsOf: u) } catch { inner = error }
+                    do { current = try store.bytes(of: u) } catch { inner = error }
                 }
                 if let e = readError ?? inner { throw e }
                 try store.keep(current ?? Data(), as: SafetyCopy(documentPath: path, displayName: name, kind: .conflictVersion,
                                                                  sourceDate: currentDate, device: currentDevice))
                 for (u, date, device) in others {
-                    let data = try Data(contentsOf: u)
+                    let data = try store.bytes(of: u)
                     try store.keep(data, as: SafetyCopy(documentPath: path, displayName: name, kind: .conflictVersion,
                                                         sourceDate: date, device: device))
                 }
                 if let unsavedText {
-                    let enc = TextCodec.encode(unsavedText, encoding: encoding, lineEnding: lineEnding)
-                    try store.keep(enc ?? Data(unsavedText.utf8),
+                    // Each line of a mixed file with its own ending, as DocumentCopies.keepUnsaved.
+                    let enc = TextCodec.encodeDocument(unsavedText, encoding: encoding, lineEnding: lineEnding, lineBreaks: breaks)
+                    let bytes = enc ?? TextCodec.encodeDocument(unsavedText, encoding: .utf8, lineEnding: lineEnding, lineBreaks: breaks)
+                    try store.keep(bytes ?? Data(unsavedText.utf8),
                                    as: SafetyCopy(documentPath: path, displayName: name, kind: .unsavedText,
                                                   encoding: enc == nil ? .utf8 : encoding))
                 }

@@ -43,6 +43,24 @@ public enum PreviewRead {
         return String(cString: buf)
     }
 
+    /// `file`'s bytes, for a preview that holds no folder open (iOS, where a
+    /// document's folder may not be readable at all): the file is opened
+    /// once, and what was opened is judged by its real path, which must be
+    /// below `root`. Nil otherwise.
+    public static func data(opening file: URL, inside root: URL, scriptOn: Bool) -> Data? {
+        let fd = Darwin.open(file.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard let real = realpath(root.path, nil) else { return nil }
+        defer { free(real) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_size <= maxBytes, let path = path(of: fd) else { return nil }
+        let top = String(cString: real), base = top.hasSuffix("/") ? top : top + "/"
+        guard path.utf8.starts(with: base.utf8) else { return nil }
+        if scriptOn, !scriptSafe(FolderTree.components(String(decoding: path.utf8.dropFirst(base.utf8.count), as: UTF8.self))) { return nil }
+        return bytes(of: fd, size: Int(st.st_size))
+    }
+
     /// Whether `parts` (below a root) is one a page with script on may
     /// load: no dot file or dot folder, and an image, font or CSS name.
     static func scriptSafe(_ parts: [String]) -> Bool {
@@ -82,9 +100,14 @@ public enum PreviewRead {
             guard f.utf8.starts(with: base.utf8),
                   scriptSafe(FolderTree.components(String(decoding: f.utf8.dropFirst(base.utf8.count), as: UTF8.self))) else { return nil }
         }
+        return bytes(of: fd, size: Int(st.st_size))
+    }
+
+    /// The whole of the regular file `fd` has open, or nil past `maxBytes`.
+    private static func bytes(of fd: Int32, size: Int) -> Data? {
         _ = fcntl(fd, F_SETFL, 0)
         var out = Data()
-        out.reserveCapacity(Int(st.st_size))
+        out.reserveCapacity(size)
         var buf = [UInt8](repeating: 0, count: 1 << 16)
         while true {
             let n = buf.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }

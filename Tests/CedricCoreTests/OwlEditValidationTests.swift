@@ -119,6 +119,22 @@ import Testing
                 == [.failsValidation(why)])
     }
 
+    /// Apply Anyway… (cedric-use-09): past the check, never past a changed text or a read-only document.
+    @Test func ignoringTheCheckStillNeedsTheTextAndAWritableDocument() throws {
+        let find = "items[name]!.count -= count"
+        let p = try Self.check(Self.inventory, "swift", "inventory.swift", find: find,
+                               replace: "guard let item = items[name] else { return ;\nitem.count -= count")
+        let text = Self.inventory as NSString
+        guard case .failsValidation(let why) = p.state(text: text, generation: 1) else { Issue.record("Apply should be off"); return }
+        #expect(p.ignoringCheck.state(text: text, generation: 1) == .ready(text.range(of: find)))
+        #expect(OwlApplyAnyway.message(why).hasPrefix(why))
+        #expect(p.ignoringCheck.state(text: text, generation: 1, readOnly: true) == .readOnly)
+        let changed = text.replacingOccurrences(of: "-= count", with: "-= 1") as NSString
+        for q in [p, p.ignoringCheck] { #expect(q.state(text: changed, generation: 2) == .stale) }
+        let twice = (Self.inventory + Self.inventory) as NSString
+        for q in [p, p.ignoringCheck] { #expect(q.state(text: twice, generation: 2) == .stale) }
+    }
+
     @Test func theCorrectFixHasNoWarning() throws {
         let p = try Self.check(Self.inventory, "swift", "inventory.swift", find: "items[name]!.count -= count",
                                replace: "guard let item = items[name], item.count >= count else { return }\n        items[name]?.count -= count")

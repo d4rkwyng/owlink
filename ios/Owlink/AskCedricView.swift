@@ -988,13 +988,35 @@ final class AskCedricModel: ObservableObject {
         ask(action == nil ? q : "", action: action)
     }
 
-    func applyCard(entry: UUID, card: Int) {
+    /// Apply Anyway… was pressed on a card Owlink's check refused: what it asks about.
+    struct AnywayQuestion: Equatable {
+        var entry: UUID
+        var card: Int
+        var message: String
+    }
+    @Published private(set) var anywayQuestion: AnywayQuestion?
+
+    /// The state is read again: the card may have changed since it was drawn.
+    func askApplyAnyway(entry: UUID, card: Int) {
+        refreshCards()
+        guard let c = entries.first(where: { $0.id == entry })?.cards.first(where: { $0.id == card }),
+              case .failsValidation(let why) = c.state, !c.needsShowAll || c.shownAll else { return }
+        anywayQuestion = AnywayQuestion(entry: entry, card: card, message: OwlApplyAnyway.message(why))
+    }
+
+    func answerApplyAnyway(_ yes: Bool) {
+        guard let q = anywayQuestion else { return }
+        anywayQuestion = nil
+        if yes { applyCard(entry: q.entry, card: q.card, ignoringCheck: true) }
+    }
+
+    func applyCard(entry: UUID, card: Int, ignoringCheck: Bool = false) {
         guard let i = entries.firstIndex(where: { $0.id == entry }),
               let j = entries[i].cards.firstIndex(where: { $0.id == card }) else { return }
         let card = entries[i].cards[j]
         let now = documentNow()
         // Checked again: the text or the language may have changed since the card was made (astra-479).
-        let proposal = now.checked(card.proposal)
+        let proposal = ignoringCheck ? card.proposal.ignoringCheck : now.checked(card.proposal)
         let state = proposal.state(text: now.text, generation: now.generation, readOnly: now.readOnly || now.large)
         entries[i].cards[j].state = state
         let ready = if case .ready = state { true } else { false }
@@ -1138,6 +1160,15 @@ struct AskCedricView: View {
                 .accessibilityIdentifier("ask.passesConfirm")
         } message: {
             Text(model.passesConfirmation ?? "")
+        }
+        .alert(OwlApplyAnyway.title, isPresented: Binding(
+            get: { model.anywayQuestion != nil },
+            set: { if !$0 && model.anywayQuestion != nil { model.answerApplyAnyway(false) } })) {
+            Button(String(localized: "Cancel"), role: .cancel) { model.answerApplyAnyway(false) }
+            Button(OwlApplyAnyway.confirm) { model.answerApplyAnyway(true) }
+                .accessibilityIdentifier("ask.applyAnywayConfirm")
+        } message: {
+            Text(model.anywayQuestion?.message ?? "")
         }
         .alert(model.onlineReview?.title ?? "", isPresented: Binding(
             get: { model.onlineReview != nil },
@@ -1312,6 +1343,7 @@ struct AskCedricView: View {
                                 skip: { model.skipCard(entry: e.id, card: card.id) },
                                 showAll: { model.showAll(entry: e.id, card: card.id) },
                                 askAgain: { model.askAgain(entry: e.id) },
+                                applyAnyway: { model.askApplyAnyway(entry: e.id, card: card.id) },
                                 noteWidth: { model.noteWidth(entry: e.id, card: card.id, charsPerRow: $0) })
                 }
                 if model.lastInlineAnswer == e.id && !model.running && !e.cards.contains(where: { $0.state == .stale }) {
@@ -1504,6 +1536,7 @@ struct AskEditCard: View {
     var skip: () -> Void
     var showAll: () -> Void
     var askAgain: () -> Void
+    var applyAnyway: () -> Void
     var noteWidth: (Int) -> Void
     /// The diff follows the text size, as the rest of the card does. Its
     /// characters per row do too: they decide whether Show all is needed.
@@ -1551,13 +1584,10 @@ struct AskEditCard: View {
             } else if case .readOnly = card.state {
                 Text(String(localized: "This document is read-only, so the change can’t be applied.")).font(.footnote).foregroundStyle(.orange)
             }
-            HStack {
-                Button(String(localized: "Apply"), action: apply)
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!canApply)
-                    .accessibilityIdentifier("ask.apply")
-                Button(String(localized: "Skip"), action: skip)
-                    .accessibilityIdentifier("ask.skip")
+            // Under one another where large text leaves no room beside.
+            ViewThatFits(in: .horizontal) {
+                HStack { buttons }
+                VStack(alignment: .leading) { buttons }
             }
             .font(.footnote)
         }
@@ -1568,6 +1598,21 @@ struct AskEditCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(label)
         .accessibilityIdentifier("ask.card")
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(String(localized: "Apply"), action: apply)
+            .buttonStyle(.borderedProminent)
+            .disabled(!canApply)
+            .accessibilityIdentifier("ask.apply")
+        Button(String(localized: "Skip"), action: skip)
+            .accessibilityIdentifier("ask.skip")
+        // Only when Owlink's own check is what keeps Apply off.
+        if case .failsValidation = card.state {
+            Button(OwlApplyAnyway.button, action: applyAnyway)
+                .disabled(card.needsShowAll && !card.shownAll)
+                .accessibilityIdentifier("ask.applyAnyway")
+        }
     }
 
     var title: String {

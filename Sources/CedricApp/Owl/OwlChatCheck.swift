@@ -576,7 +576,95 @@ enum OwlChatCheck {
                 OwlCheck.snapshot(chat.panel, "\(out)/chat-5-readonly.png") {
                     tab.textView.isEditable = true
                     chat.discardProposal(nil)
-                    longText(tab, chat) { stale(tab, chat, out: out) }
+                    whileComposing(tab, chat)
+                    applyAnyway(tab, chat, out: out) { longText(tab, chat) { stale(tab, chat, out: out) } }
+                }
+            }
+        }
+    }
+
+    /// Apply while an input method is composing in the document (hunt30-25).
+    static func whileComposing(_ tab: EditorWindowController, _ chat: OwlChatPanel) {
+        let before = tab.text, tv = tab.textView
+        tv.setSelectedRange(NSRange(location: (before as NSString).length, length: 0))
+        tv.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard tv.hasMarkedText(), let p = try? OwlEditProposal.anchored(find: "return t", replace: "return u", in: chat.snapshot()).get() else {
+            check(false, "a composition and a card"); return
+        }
+        chat.showProposals([p])
+        check(chat.applyProposal(nil) && tab.text == before.replacingOccurrences(of: "return t", with: "return u") + "か",
+              "Apply works while text is being composed, and keeps that text: \(tab.text.suffix(40).debugDescription)")
+        chat.discardProposal(nil)
+        tab.setText(before)
+    }
+
+    /// An edit Owlink's check refuses (cedric-use-09): Apply is off, Apply Anyway… asks once, Cancel changes nothing,
+    /// one ⌘Z takes it back; not offered once the text changed or the document is read-only.
+    static func applyAnyway(_ tab: EditorWindowController, _ chat: OwlChatPanel, out: String, then: @escaping () -> Void) {
+        let before = tab.text, tv = tab.textView
+        func broken() -> OwlEditCard? {
+            let snap = chat.snapshot()
+            guard var p = try? OwlEditProposal.anchored(find: "return t", replace: "return (t", in: snap).get() else { return nil }
+            p.validate(in: snap, script: nil)
+            chat.showProposals([p])
+            return chat.cards.first
+        }
+        func sheetButton(_ title: String) -> NSButton? {
+            func find(_ v: NSView) -> NSButton? { (v as? NSButton).flatMap { $0.title == title ? $0 : nil } ?? v.subviews.lazy.compactMap(find).first }
+            return chat.panel.attachedSheet?.contentView.flatMap(find)
+        }
+        guard let w = tab.window, let c = broken() else { check(false, "a refused edit's card"); then(); return }
+        check(!c.applyButton.isEnabled && !c.applyAnywayButton.isHidden && c.applyAnywayButton.isEnabled && !c.staleLabel.isHidden,
+              "a refused edit: Apply is off, the card says why and offers Apply Anyway…")
+        OwlCheck.snapshot(chat.panel, "\(out)/chat-6-anyway.png") {
+            c.applyAnywayButton.performClick(nil)
+            after(0.6) {
+                check(tab.text == before, "it asks first")
+                check(sheetButton(String(localized: "Cancel"))?.keyEquivalent == "\r", "Cancel is the default")
+                sheetButton(String(localized: "Cancel"))?.performClick(nil)
+                after(0.6) {
+                    check(tab.text == before && chat.cards.first === c && chat.panel.attachedSheet == nil, "Cancel changes nothing, and the card stays")
+                    c.applyAnywayButton.performClick(nil)
+                    after(0.6) {
+                        let yes = sheetButton(OwlApplyAnyway.confirm)
+                        check(yes != nil, "asked again after Cancel")
+                        yes?.performClick(nil)
+                        after(0.6) {
+                            check(tab.text == before.replacingOccurrences(of: "return t", with: "return (t") && chat.panel.attachedSheet == nil
+                                  && chat.cards.isEmpty, "one question, then it is applied")
+                            w.makeKeyAndOrderFront(nil)
+                            w.makeFirstResponder(tv)
+                            after(0.3) {
+                                OwlCheck.key(w, "z", code: 6, [.command])
+                                check(tab.text == before, "one ⌘Z takes it back")
+                                notOffered()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        @MainActor func notOffered() {
+            guard let c = broken() else { check(false, "a refused edit's card again"); then(); return }
+            tv.isEditable = false
+            chat.refreshCards()
+            check(c.state == .readOnly && c.applyAnywayButton.isHidden, "read-only: no Apply Anyway…")
+            tv.isEditable = true
+            chat.refreshCards()
+            check(!c.applyAnywayButton.isHidden, "editable again: it is back")
+            // The text changes while the question is up.
+            c.applyAnywayButton.performClick(nil)
+            after(0.6) {
+                let at = (tab.text as NSString).range(of: "return t")
+                tv.insertText("x", replacementRange: NSRange(location: at.location + 1, length: 0))
+                let typed = tab.text
+                sheetButton(OwlApplyAnyway.confirm)?.performClick(nil)
+                after(0.6) {
+                    check(tab.text == typed && typed != before, "text changed meanwhile: nothing is applied")
+                    check(c.state == .stale && c.applyAnywayButton.isHidden, "and no Apply Anyway… on the stale card")
+                    chat.discardProposal(nil)
+                    tv.insertText(before, replacementRange: NSRange(location: 0, length: (tab.text as NSString).length))
+                    then()
                 }
             }
         }

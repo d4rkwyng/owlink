@@ -761,6 +761,8 @@ final class EditorTextView: NSTextView {
     override func doCommand(by selector: Selector) {
         onHeading?(nil)
         if let commandInterceptor, commandInterceptor(selector) { return }
+        if let folding, isEditable, !hasMarkedText(),
+           folding.opensForDelete(selector, carets: multiCarets?.map(\.range) ?? [selectedRange()]) { return }
         if multiCarets != nil, multiCommand(selector) { return }
         // Escape closes the owl's hint bubble (astra-718), after the [[
         // list and multi-caret collapse above had their turn.

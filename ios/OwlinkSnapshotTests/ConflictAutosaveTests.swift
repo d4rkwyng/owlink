@@ -61,6 +61,30 @@ final class ConflictAutosaveTests: XCTestCase {
         close(doc)
     }
 
+    /// hunt30-09: a third version that arrives after Keep Mine's copy and before its write has no copy, so it stays and is asked about.
+    func testAThirdVersionBetweenTheCopyAndTheWriteIsAskedAbout() throws {
+        let (doc, url) = try pendingConflict()
+        var asked = 0
+        doc.onExternalChange = { asked += 1 }
+        doc.testFailWrite = { n in
+            if n == 1 { try? Data("a third version\n".utf8).write(to: url) }
+            return false
+        }
+        doc.keepMineAfterExternalChange()
+        spin { asked > 0 || (try? self.disk(url)) == "mine\n" }
+        XCTAssertEqual(try disk(url), "a third version\n")
+        XCTAssertEqual(asked, 1)
+        XCTAssertTrue(doc.externalChangePending)
+        XCTAssertTrue(doc.hasUnsavedChanges, "my text is still unsaved")
+        // Keep Mine again: it is copied, then replaced.
+        doc.keepMineAfterExternalChange()
+        spin { (try? self.disk(url)) == "mine\n" }
+        XCTAssertEqual(try disk(url), "mine\n")
+        let kept = SaveSafetyStores.copies.copies(forDocumentPath: doc.recoveryPath).compactMap { SaveSafetyStores.copies.data(for: $0) }
+        XCTAssertTrue(kept.contains(Data("a third version\n".utf8)))
+        close(doc)
+    }
+
     func testSaveDuringAPendingChoiceLeavesTheirFileAndKeepsTheChoicePending() throws {
         let (doc, url) = try pendingConflict()
         var saved = 0, held = 0

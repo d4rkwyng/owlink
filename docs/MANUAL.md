@@ -1818,7 +1818,9 @@ too, after any words you typed in the question field since), and works only whil
 text it replaces is in the document exactly once: typing elsewhere is
 fine, but if that text changed or now appears twice, the card says
 "Text changed or isn't unique; ask again" (with **Ask Again**). A
-read-only document never applies. (A Rewrite or Add Comments answer from
+read-only document never applies. When Owlink's own check says the result
+wouldn't parse or would damage the text, Apply is off and the card says why;
+**Apply Anyway…** asks once, then applies it as one undo step. (A Rewrite or Add Comments answer from
 a model without tools comes back as one card for the lines it was shown,
 applicable only while the document is unchanged since you asked, when its code
 block can stand for those lines. A snippet that covers only one of several

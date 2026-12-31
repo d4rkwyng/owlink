@@ -49,8 +49,9 @@ final class PreviewFiles: NSObject, WKURLSchemeHandler {
         let openedRoot = openedRoot, vaultRoot = vaultRoot, vault = vault, scriptOn = scriptOn
         let box = PreviewTaskBox(task)
         DispatchQueue.global(qos: .userInitiated).async {
-            let file = PreviewFolder.file(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: scriptOn, vault: vault)
-            let data = file.flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }
+            let found = PreviewFolder.approved(for: url, in: folder, openedRoot: openedRoot, vaultRoot: vaultRoot, scriptOn: scriptOn, vault: vault)
+            let file = found?.file
+            let data = found.flatMap { PreviewRead.data(opening: $0.file, inside: $0.root, scriptOn: scriptOn) }
             let ext = file?.pathExtension ?? ""
             let mime = PreviewScheme.mimeType(forExtension: ext)
                 ?? UTType(filenameExtension: ext)?.preferredMIMEType

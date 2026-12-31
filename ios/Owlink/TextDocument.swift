@@ -707,12 +707,17 @@ final class TextDocument: UIDocument {
         var st = stat()
         guard stat(fileURL.path, &st) == 0 else { return errno == ENOENT }
         let store = SaveSafetyStores.copies
+        // Before the read: a change during it no longer matches.
+        var copied = DiskStamp.of(fileURL)
         guard st.st_size <= off_t(store.maxBytes), let data = bytesForReopen() else { return false }
+        copied?.digest = ContentHasher.digest(of: data)
         let copy = SafetyCopy(documentPath: recoveryPath, displayName: displayName, kind: .original, savedAt: Date(),
                               sourceDate: fileModificationDate, pinned: nil)
         do {
             try store.keep(data, as: copy)
             readHistory.hasCopy = true
+            // Only the version copied may be replaced: one that arrives before the write is asked about (hunt30-09).
+            diskWatch.known = copied
             return true
         } catch {
             NSLog("Owlink couldn't keep a copy before Keep Mine: %@", error.localizedDescription)

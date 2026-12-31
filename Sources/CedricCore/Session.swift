@@ -548,6 +548,10 @@ public final class SessionStore: @unchecked Sendable {
     /// Journaled paths of buffers written for another file than the
     /// committed one (`Journal.paths`), pending the next commit.
     private var pendingPaths: [UUID: String] = [:]
+    /// The write under way for a new path (`Journal.unwritten`).
+    private var unwritten: [UUID: Unwritten] = [:]
+    /// Tests: stops after the journal is written, as a crash there does.
+    var stopBeforeBuffer = false
     /// The number of the last commit (`session.json`'s `generation`, or
     /// above any journal launch found); the next commit is this + 1.
     private var committedGeneration = 0
@@ -752,6 +756,29 @@ public final class SessionStore: @unchecked Sendable {
         /// that differs from the one the committed session names for it
         /// (id to path). Replay retargets the tab, never the old file.
         var paths: [String: String]?
+        /// Buffers whose write for a new path in `paths` had not begun: the
+        /// file there then, and the path it was for. Still that file at the
+        /// next launch: the app went before the write, so the buffer is the
+        /// older draft and keeps the older path (hunt30-12).
+        var unwritten: [String: Unwritten]?
+    }
+
+    /// The buffer file a journaled write is about to replace.
+    struct Unwritten: Codable, Equatable {
+        var inode: UInt64
+        var seconds: Int
+        var nanoseconds: Int
+        /// The journaled path it was written for (nil: the committed session's).
+        var path: String?
+
+        init?(at url: URL, path: String?) {
+            var st = stat()
+            guard lstat(url.path, &st) == 0 else { return nil }
+            inode = UInt64(st.st_ino)
+            seconds = st.st_mtimespec.tv_sec
+            nanoseconds = st.st_mtimespec.tv_nsec
+            self.path = path
+        }
     }
 
     /// What launch finds in the store (`loadForLaunch`).
@@ -1007,6 +1034,9 @@ public final class SessionStore: @unchecked Sendable {
         guard ids.count == j.ids.count, reopened.count == (j.reopened ?? []).count else { return ([], [], j.generation, true, [:]) }
         var paths: [UUID: String] = [:]
         for (k, v) in j.paths ?? [:] { if let u = UUID(uuidString: k) { paths[u] = v } }
+        for (k, v) in j.unwritten ?? [:] {
+            if let u = UUID(uuidString: k), Unwritten(at: bufferURL(u), path: v.path) == v { paths[u] = v.path }
+        }
         return (ids, reopened, j.generation, false, paths)
     }
 
@@ -1037,9 +1067,11 @@ public final class SessionStore: @unchecked Sendable {
     private func encodeJournal(_ ids: [UUID], reopened: [UUID], paths: [UUID: String], numbered: Bool = true) throws -> Data {
         var named: [String: String] = [:]
         for (k, v) in paths { named[k.uuidString] = v }
+        var waiting: [String: Unwritten] = [:]
+        for (k, v) in unwritten { waiting[k.uuidString] = v }
         return try JSONEncoder().encode(Journal(generation: numbered ? Self.nextGeneration(committedGeneration) : nil, ids: ids.map(\.uuidString),
                                          reopened: reopened.isEmpty ? nil : reopened.map(\.uuidString),
-                                         paths: named.isEmpty ? nil : named))
+                                         paths: named.isEmpty ? nil : named, unwritten: waiting.isEmpty ? nil : waiting))
     }
 
     /// Held runs' journals in the store, by name. Throws if the folder is
@@ -1177,12 +1209,15 @@ public final class SessionStore: @unchecked Sendable {
         // disk unnamed by both the session and the journal, nor written
         // for a reopened tab the session still lists as closed.
         let priorPath = pendingPaths[id]
-        try journal(id, reopened: open, path: path)
+        defer { unwritten[id] = nil }
+        try journal(id, reopened: open, path: path, writesBuffer: true)
+        if stopBeforeBuffer { throw CocoaError(.fileWriteUnknown) }
         do {
             try writeDurably(Data(text.utf8), to: bufferURL(id))
         } catch {
             // The text never reached the buffer: the journal must not name
             // this path for whatever buffer is there still (astra-588).
+            unwritten[id] = nil
             unjournalPath(id, restoring: priorPath)
             throw error
         }
@@ -1204,19 +1239,21 @@ public final class SessionStore: @unchecked Sendable {
     }
 
     /// Puts `id`'s journaled path back to `prior` after a write the journal
-    /// was written for failed. Best effort: if this write fails too, the
-    /// journal stays as it was.
+    /// was written for failed. If this write fails too, the next write of
+    /// any tab puts it right (astra-615).
     private func unjournalPath(_ id: UUID, restoring prior: String?) {
         guard pendingPaths[id] != prior else { return }
         var paths = pendingPaths
         paths[id] = prior
         let main = hold == nil || journalAbsentAtLaunch
-        guard let data = try? encodeJournal(pending, reopened: pendingReopened, paths: paths, numbered: hold == nil),
-              (try? writeDurably(data, to: main ? journalFile : heldJournalFile)) != nil else { return }
         pendingPaths = paths
+        guard !failUnjournal, let data = try? encodeJournal(pending, reopened: pendingReopened, paths: paths, numbered: hold == nil),
+              (try? writeDurably(data, to: main ? journalFile : heldJournalFile)) != nil else { journalStale = true; return }
     }
+    /// Tests: the write in `unjournalPath` fails.
+    var failUnjournal = false
 
-    private func journal(_ id: UUID, reopened: Bool, path: String?) throws {
+    private func journal(_ id: UUID, reopened: Bool, path: String?, writesBuffer: Bool = false) throws {
         let fresh = !committed.contains(id) && !pending.contains(id)
         let reopening = reopened && committedClosed.contains(id) && !pendingReopened.contains(id)
         // After an unconfirmed commit, nothing pending counts as journaled
@@ -1233,6 +1270,7 @@ public final class SessionStore: @unchecked Sendable {
         let main = hold == nil || journalAbsentAtLaunch
         if DevEnvironment.checksEnabled, checkFailJournal { throw CocoaError(.fileWriteNoPermission) }
         let paths = pathChanged ? pendingPaths.merging([id: path ?? ""]) { $1 } : pendingPaths
+        if pathChanged, writesBuffer { unwritten[id] = Unwritten(at: bufferURL(id), path: pendingPaths[id]) }
         try writeDurably(encodeJournal(ids, reopened: again, paths: paths, numbered: hold == nil), to: main ? journalFile : heldJournalFile)
         pending = ids
         pendingPaths = paths
@@ -1269,7 +1307,12 @@ public final class SessionStore: @unchecked Sendable {
         }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
-            return .text(String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self))
+            let data = try handle.readToEnd() ?? Data()
+            let text = String(decoding: data, as: UTF8.self)
+            // Damaged: shown with replacement characters, the next save would
+            // write those over the bytes that are left (hunt30-13).
+            guard text.utf8.elementsEqual(data) else { return .unreadable(String(localized: "it is damaged")) }
+            return .text(text)
         } catch {
             return .unreadable(error.localizedDescription)
         }

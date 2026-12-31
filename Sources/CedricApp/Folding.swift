@@ -181,6 +181,25 @@ final class FoldingController: NSObject, NSTextContentStorageDelegate {
         unfold(state.foldsToOpen(for: range, length: len, endsWithNewline: nl))
     }
 
+    /// A delete key at a caret beside a closed fold opens the fold, and
+    /// deletes nothing: the line break it would take is hidden. Returns whether one opened.
+    func opensForDelete(_ selector: Selector, carets: [NSRange]) -> Bool {
+        guard !state.isEmpty else { return false }
+        let backward: Bool
+        switch NSStringFromSelector(selector) {
+        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:", "deleteWordBackward:",
+             "deleteToBeginningOfLine:", "deleteToBeginningOfParagraph:": backward = true
+        case "deleteForward:", "deleteWordForward:", "deleteToEndOfLine:", "deleteToEndOfParagraph:": backward = false
+        default: return false
+        }
+        var open: [NSRange] = []
+        for c in carets where c.length == 0 {
+            for f in state.foldsJoinedByDelete(at: c.location, backward: backward) where !open.contains(f) { open.append(f) }
+        }
+        unfold(open)
+        return !open.isEmpty
+    }
+
     /// Multiple carets changed: one in hidden text opens its fold (on the
     /// next turn: the caret layer is mid-update).
     func carets(_ carets: [MultiCaret.Caret]) {

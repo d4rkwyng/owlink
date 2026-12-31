@@ -150,6 +150,65 @@ import Testing
         #expect(relaunch.readBuffer(tab.id) == "A's draft")
     }
 
+    /// hunt30-12: the app goes after the journal names the copy and before its text is written.
+    @Test(arguments: [false, true]) func fixACrashBeforeTheBufferIsWrittenKeepsTheOlderDraftOnItsFile(savedAsBefore: Bool) throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: a, hasBuffer: true)
+        try first.writeBuffer(tab.id, text: "A's draft", path: a)
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        let earlier = "/tmp/earlier.txt"
+        if savedAsBefore { try first.writeBuffer(tab.id, text: "Earlier draft", path: earlier) }
+        first.stopBeforeBuffer = true
+        #expect(throws: (any Error).self) { try first.writeBuffer(tab.id, text: "B's text", path: b) }
+
+        // A second crash before the next commit changes nothing.
+        for _ in 0..<2 {
+            let relaunch = SessionStore(directory: dir)
+            guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+            #expect(s.allTabs.first { $0.id == tab.id }?.path == (savedAsBefore ? earlier : a))
+            #expect(relaunch.readBuffer(tab.id) == (savedAsBefore ? "Earlier draft" : "A's draft"))
+            try relaunch.writeBuffer(UUID(), text: "another tab")
+        }
+    }
+
+    /// hunt30-13: a damaged draft is held as it is, never shown with replacement characters and saved over.
+    @Test func fixADamagedBufferIsUnreadable() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let store = SessionStore(directory: dir)
+        let id = UUID()
+        try store.writeBuffer(id, text: "caf\u{E9}, e\u{301} \u{FFFD} \u{FEFF}")
+        #expect(store.readBufferResult(id) == .text("caf\u{E9}, e\u{301} \u{FFFD} \u{FEFF}"))
+        try Data([0x61, 0xE9, 0x62]).write(to: store.bufferURL(id))
+        guard case .unreadable = store.readBufferResult(id) else { Issue.record("a damaged draft was read"); return }
+        #expect(store.readBuffer(id) == nil)
+    }
+
+    /// astra-615: the journal's correction fails too. The next write of any tab puts it right.
+    @Test func fixTheNextWriteCorrectsAPathLeftByTwoFailedWrites() throws {
+        let dir = tempDir()
+        defer { try? fm.removeItem(at: dir) }
+        let first = SessionStore(directory: dir)
+        let tab = SessionTab(path: a, hasBuffer: true), other = UUID()
+        try first.writeBuffer(tab.id, text: "A's draft", path: a)
+        try first.save(Session(windows: [SessionWindow(tabs: [tab])]))
+        try first.writeBuffer(other, text: "other")
+        let restore = try blockBuffer(first, tab.id)
+        first.failUnjournal = true
+        #expect(throws: (any Error).self) { try first.writeBuffer(tab.id, text: "B's text", path: b) }
+        first.failUnjournal = false
+        try restore()
+        try first.writeBuffer(other, text: "other, typed on")
+
+        let relaunch = SessionStore(directory: dir)
+        guard case .session(let s, _) = relaunch.loadForLaunch() else { Issue.record("a readable session"); return }
+        #expect(s.allTabs.first { $0.id == tab.id }?.path == a)
+        #expect(relaunch.readBuffer(tab.id) == "A's draft")
+        #expect(relaunch.readBuffer(other) == "other, typed on")
+    }
+
     @Test func guardASuccessfulSaveAsBufferWriteFollowsTheCopy() throws {
         let dir = tempDir()
         defer { try? fm.removeItem(at: dir) }

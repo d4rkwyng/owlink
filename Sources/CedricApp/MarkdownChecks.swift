@@ -45,7 +45,25 @@ extension DevChecks {
         sized(tab)
         let tv = tab.textView
         var steps: [Step] = []
+        // A soft break from Pages, Word or a web page (U+2028) is inside a line, not the end of one.
+        let soft = "1. one\u{2028}   more\n2. two\n3. three\n"
+        let sep = app.open(write("separator.md", soft))!
         let steps1: [Step] = [
+            sync {
+                focus(sep)
+                let st = sep.textView
+                guard let two = endOf("two", in: sep) else { return }
+                st.setSelectedRange(NSRange(location: two, length: 0))
+                key("\r")
+                expect(sep.text == "1. one\u{2028}   more\n2. two\n3. \n4. three\n", "Return below a soft break puts the new item where the caret is", sep.text.debugDescription)
+                key("z", [.command])
+                expect(sep.text == soft, "⌘Z takes it back", sep.text.debugDescription)
+                st.insertText("1. one\u{2028}2. two", replacementRange: NSRange(location: 0, length: (sep.text as NSString).length))
+                caretAtEnd(sep)
+                key("\r")
+                type("x")
+                expect(sep.text == "1. one\u{2028}2. two\n2. x", "Return and typing at the end of the text, after a soft break", sep.text.debugDescription)
+            },
             sync {
                 focus(tab)
                 caretAtEnd(tab)

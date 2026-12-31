@@ -265,14 +265,14 @@ final class AskLifecycleTests: XCTestCase {
         let card = try XCTUnwrap(answer.cards.first)
         XCTAssertEqual(card.proposal.replacement, "A second line.")
         let view = AskEditCard(entry: answer.id, card: card, count: 1, colors: AskColors(EditorPalettes.light),
-                               apply: {}, skip: {}, showAll: {}, askAgain: {}, noteWidth: { _ in })
+                               apply: {}, skip: {}, showAll: {}, askAgain: {}, applyAnyway: {}, noteWidth: { _ in })
         XCTAssertEqual(view.reason, "Proposed fix: the typo")
         XCTAssertTrue(view.label.hasPrefix(view.title + ", " + OwlProposalWording.badge + ": Proposed fix: the typo"), view.label)
         // The diff follows the text size: larger text, fewer characters in a row.
         func shown(at size: DynamicTypeSize) async -> Int {
             var perRow = 0
             let host = UIHostingController(rootView: AskEditCard(entry: answer.id, card: card, count: 1, colors: AskColors(EditorPalettes.light),
-                                                                 apply: {}, skip: {}, showAll: {}, askAgain: {}, noteWidth: { perRow = $0 })
+                                                                 apply: {}, skip: {}, showAll: {}, askAgain: {}, applyAnyway: {}, noteWidth: { perRow = $0 })
                 .dynamicTypeSize(size))
             let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 700))
             window.rootViewController = host

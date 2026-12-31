@@ -100,16 +100,28 @@ public enum ScriptSafety {
                     } else { inBlockComment = true; line = String(line[..<r.lowerBound]) }
                 }
             }
-            // Continued lines are read as one.
-            while i + 1 < lines.count, line.hasSuffix("\\") && language != .batch && language != .registry || line.hasSuffix("`") && language == .powershell {
+            // Continued lines are read as one. A comment ends with its line,
+            // whatever its last character: the next line runs (hunt30-19).
+            var pieces: [(line: Int, text: String)] = [(i, line)]
+            while i + 1 < lines.count, !isComment(pieces[pieces.count - 1].text, language: language), line.hasSuffix("\\") && language != .batch && language != .registry || line.hasSuffix("`") && language == .powershell {
                 line.removeLast()
                 i += 1
-                line += " " + lines[i].trimmingCharacters(in: .whitespaces)
+                let next = lines[i].trimmingCharacters(in: .whitespaces)
+                line += " " + next
+                pieces.append((i, next))
             }
             i += 1
             if isComment(line, language: language) || line.isEmpty { continue }
             for f in findings(in: line, language: language) where !out.contains(where: { $0.line == first + 1 && $0.category == f.0 }) {
                 out.append(Finding(category: f.0, severity: f.1, line: first + 1, snippet: snippet(line), why: f.2))
+            }
+            // A comment after a command can end in the mark too. Which "#" starts one depends on the quotes, so
+            // lines after one are also read alone.
+            guard let mark = pieces.firstIndex(where: { $0.text.contains(" #") }) else { continue }
+            for p in pieces[(mark + 1)...] where !isComment(p.text, language: language) {
+                for f in findings(in: p.text, language: language) where !out.contains(where: { $0.line > first && $0.line <= p.line + 1 && $0.category == f.0 }) {
+                    out.append(Finding(category: f.0, severity: f.1, line: p.line + 1, snippet: snippet(p.text), why: f.2))
+                }
             }
         }
         // Download-and-run covers the plain download on its line.

@@ -12,7 +12,7 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
     /// Finds who speaks. Hidden once that is known.
     let speakersButton = NSButton(title: String(localized: "Speaker Names"), target: nil, action: nil)
     private let scroll = NSTextView.scrollableTextView()
-    private let title = NSTextField(labelWithString: String(localized: "Transcript"))
+    let title = NSTextField(labelWithString: String(localized: "Transcript"))
     private let edge = NSBox()
     /// A time was clicked: seconds from the start.
     var onTime: ((Double) -> Void)?
@@ -25,6 +25,8 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
         wantsLayer = true
         identifier = NSUserInterfaceItemIdentifier("viewer.transcript")
         title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+        title.lineBreakMode = .byTruncatingTail
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         for b in [speakersButton, saveButton] {
             b.bezelStyle = .rounded
@@ -70,7 +72,10 @@ final class TranscriptPane: NSView, NSTextViewDelegate {
 
     func show(_ transcript: Transcript?, palette: EditorPalette) {
         self.transcript = transcript
-        speakersButton.isHidden = transcript?.speakers != nil
+        let earlier = transcript?.isOfEarlierRecording == true
+        speakersButton.isHidden = transcript?.speakers != nil || earlier
+        title.stringValue = earlier ? String(localized: "Transcript of an earlier version") : String(localized: "Transcript")
+        title.toolTip = earlier ? String(localized: "The recording changed on disk after it was transcribed.") : nil
         apply(palette)
     }
 

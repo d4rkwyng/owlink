@@ -49,7 +49,8 @@ extension EditorWindowController {
             self.filterLinesTask = nil
             switch outcome {
             case .success(let found):
-                guard self.textView.string == text else { NSSound.beep(); return } // edited meanwhile: leave it
+                // Exact, not Swift's ==: "é" in one character or two is equal there, and the ranges would be off (hunt30-16).
+                guard FileReplace.sameSource(self.textView.string, text) else { NSSound.beep(); return } // edited meanwhile: leave it
                 guard let r = found else { NSSound.beep(); return }
                 self.removeLines(r, actionName: keepMatching ? String(localized: "Keep Lines Matching") : String(localized: "Delete Lines Matching"))
             case .failure(let error):

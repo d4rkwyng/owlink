@@ -388,6 +388,55 @@ final class FileViewerTests: XCTestCase {
         }
     }
 
+    /// hunt30-03: the same recording in two folders has a transcript each; a moved one keeps its own.
+    func testTwoCopiesOfARecordingKeepTheirOwnTranscripts() throws {
+        let fm = FileManager.default, a = try wav(), dir = a.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "-other", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let b = dir.appendingPathComponent(a.lastPathComponent)
+        try fm.copyItem(at: a, to: b)
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        for u in [a, b] { try fm.setAttributes([.modificationDate: date], ofItemAtPath: u.path) }
+        defer { for u in [a, b] { TranscriptStore.remove(for: u) } }
+        func words(_ s: String) -> Transcript { Transcript(lines: [.init(start: 0, text: s)]) }
+        XCTAssertTrue(TranscriptStore.keep(words("one"), for: a))
+        XCTAssertNil(TranscriptStore.kept(for: b))
+        XCTAssertTrue(TranscriptStore.keep(words("two"), for: b))
+        XCTAssertEqual(TranscriptStore.kept(for: a)?.lines.first?.text, "one")
+        TranscriptStore.remove(for: b)
+        XCTAssertNil(TranscriptStore.kept(for: b))
+        XCTAssertEqual(TranscriptStore.kept(for: a)?.lines.first?.text, "one", "Don’t Save on one leaves the other's")
+        // Moved: still found, changed and removed there.
+        let deeper = dir.appendingPathComponent("deeper", isDirectory: true)
+        try fm.createDirectory(at: deeper, withIntermediateDirectories: true)
+        let c = deeper.appendingPathComponent(a.lastPathComponent)
+        try fm.moveItem(at: a, to: c)
+        XCTAssertEqual(TranscriptStore.kept(for: c)?.lines.first?.text, "one")
+        XCTAssertTrue(TranscriptStore.keep(words("three"), for: c))
+        XCTAssertEqual(TranscriptStore.kept(for: c)?.lines.first?.text, "three")
+        TranscriptStore.remove(for: c)
+        XCTAssertNil(TranscriptStore.kept(for: c), "nothing of it is left under the old place")
+    }
+
+    /// hunt30-05: Cancel on the strip Speaker Names shows while Apple's speech model downloads.
+    func testCancelOnTheStripStopsSpeakerNames() async throws {
+        FileViewerController.transcriberForTests = { _ in Self.words }
+        FileViewerController.speakersForTests = { _ in try await Task.sleep(for: .seconds(20)); return [] }
+        defer { FileViewerController.transcriberForTests = nil; FileViewerController.speakersForTests = nil }
+        let url = try wav()
+        defer { TranscriptStore.remove(for: url) }
+        TranscriptStore.keep(Self.words, for: url)
+        let viewer = show(url)
+        viewer.findSpeakers()
+        XCTAssertTrue(viewer.speakerSearch.isRunning)
+        viewer.showStrip("Downloading")
+        func button(_ v: UIView) -> UIButton? { (v as? UIButton) ?? v.subviews.lazy.compactMap(button).first }
+        try XCTUnwrap(viewer.recognitionStrip.flatMap(button)).sendActions(for: .primaryActionTriggered)
+        for _ in 0..<40 where viewer.recognitionStrip != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertFalse(viewer.speakerSearch.isRunning)
+        XCTAssertNil(viewer.recognitionStrip)
+        XCTAssertNil(viewer.transcript?.speakers, "the transcript is as it was")
+    }
+
     func testCancellingATranscriptionShowsNothing() async throws {
         FileViewerController.transcriberForTests = { _ in try await Task.sleep(for: .seconds(20)); return Self.words }
         defer { FileViewerController.transcriberForTests = nil }
@@ -470,6 +519,22 @@ final class FileViewerTests: XCTestCase {
         viewer.share()
         for _ in 0..<100 where viewer.sharesForTests == 1 { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(viewer.sharesForTests, 2, "the version on screen is sent")
+    }
+
+    /// hunt30-27: the file changed while its first sheet was being read, and the old cells came up as the new version.
+    func testAnOlderReadNeverShowsUnderTheNewVersion() async throws {
+        let viewer = show(try xlsx())
+        // The first read is done and waits for the main thread, which this test holds; the next one can't start yet.
+        FileViewerController.sheetQueue.sync {}
+        FileViewerController.sheetQueue.suspend()
+        viewer.showChangedWorkbook()
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(viewer.grid?.data.rows ?? [], [], "the old version's cells")
+        XCTAssertNil(viewer.workbook, "the old version's sheets")
+        FileViewerController.sheetQueue.resume()
+        for _ in 0..<100 where viewer.grid?.data.rows.isEmpty ?? true { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(viewer.grid?.data.rows, [["Name", "Price"], ["Owl", "3.5"]])
+        XCTAssertNotNil(viewer.workbook)
     }
 
     func testViewingNeverChangesTheOriginals() async throws {

@@ -34,6 +34,14 @@ import Testing
     @Test func safetyCopyRefusesOverCapSoCallersStop() throws {
         let t = try temp(); defer { try? fm.removeItem(at: t) }
         let store = SafetyCopyStore(directory: t, maxBytes: 3)
+        // A file over the cap isn't read into memory first.
+        let file = t.appendingPathComponent("four.txt")
+        try FileManager.default.createDirectory(at: t, withIntermediateDirectories: true)
+        try Data("four".utf8).write(to: file)
+        #expect(throws: SafetyCopyStore.KeepError.tooLarge(bytes: 4)) { try store.bytes(of: file) }
+        try Data("abc".utf8).write(to: file)
+        #expect(try store.bytes(of: file) == Data("abc".utf8))
+        try FileManager.default.removeItem(at: file)
         #expect(throws: SafetyCopyStore.KeepError.tooLarge(bytes: 4)) {
             try store.keep(Data([1, 2, 3, 4]), as: SafetyCopy(documentPath: "/a", displayName: "a", kind: .original))
         }

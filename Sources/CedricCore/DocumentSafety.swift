@@ -134,6 +134,14 @@ public struct SafetyCopyStore: Sendable {
         return c
     }
 
+    /// The file's bytes for `keep`, not read at all when it is over the cap.
+    public func bytes(of url: URL) throws -> Data {
+        var url = url
+        url.removeAllCachedResourceValues()
+        if let n = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, n > maxBytes { throw KeepError.tooLarge(bytes: n) }
+        return try Data(contentsOf: url)
+    }
+
     public func data(for copy: SafetyCopy) -> Data? { try? Data(contentsOf: dataURL(id: copy.id)) }
 
     /// Every readable copy (with its bytes present), newest first. Ties use

@@ -99,6 +99,12 @@ private func plainAndBOMNotes(plain: String, bom: String) throws -> URL {
         #expect(tagNames(utf8BOM("---\ntags: [front]\n---\n#body\n")) == ["front", "body"])
     }
 
+    // grok17-01: a file can start with two marks (saved twice by a program that adds one each time).
+    @Test func twoMarksKeepTheFirstTagAndTheFrontMatter() {
+        #expect(tagNames(Data("\u{FEFF}\u{FEFF}#x body\n".utf8)) == ["x"])
+        #expect(Tags.refs(in: "\u{FEFF}\u{FEFF}---\ntags: [bom]\n---\n").map(\.name) == ["bom"])
+    }
+
     // GUARD: a U+FEFF that is not the first character of line 0 is left alone.
     @Test func grok1501AMidFileBOMIsNotStripped() {
         #expect(tagNames(Data("a\n\u{FEFF}#x\n".utf8)) == [])

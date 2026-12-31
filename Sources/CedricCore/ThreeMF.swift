@@ -172,6 +172,10 @@ enum ThreeMFReader {
             guard (indices.count + object.indices.count) / 3 <= limits.maxTriangles else {
                 throw ModelError.tooManyTriangles(limit: limits.maxTriangles)
             }
+            // The points too, as in one part: at most three for each triangle allowed.
+            guard (positions.count + object.positions.count) / 9 <= limits.maxTriangles else {
+                throw ModelError.tooManyTriangles(limit: limits.maxTriangles)
+            }
             let base = UInt32(positions.count / 3)
             positions.reserveCapacity(positions.count + object.positions.count)
             var fits = true

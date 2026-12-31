@@ -115,6 +115,8 @@ public actor OwlScheduler {
     let power: any PowerSource
     let deliver: @Sendable (OwlContext, [OwlHint]) async -> Void
     let onOutcome: (@Sendable (UUID, Outcome) -> Void)?
+    /// The same for a request the user asked for (`checkNow`), before `onOutcome`.
+    let onAskedOutcome: (@Sendable (UUID, Outcome) -> Void)?
     /// Called when a request starts (the owl's "thinking" pose); every
     /// start is followed by exactly one `onOutcome`.
     let onStart: (@Sendable (OwlContext) -> Void)?
@@ -140,6 +142,7 @@ public actor OwlScheduler {
     public init(provider: any OwlHintProvider, config: Config = Config(),
                 clock: any OwlClock = SystemClock(), power: any PowerSource = SystemPowerSource(),
                 onOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
+                onAskedOutcome: (@Sendable (UUID, Outcome) -> Void)? = nil,
                 onStart: (@Sendable (OwlContext) -> Void)? = nil,
                 sendAllowed: @escaping @Sendable (UUID) -> Bool,
                 quietEpoch: @escaping @Sendable () -> Int = { 0 },
@@ -150,6 +153,7 @@ public actor OwlScheduler {
         self.clock = clock
         self.power = power
         self.onOutcome = onOutcome
+        self.onAskedOutcome = onAskedOutcome
         self.onStart = onStart
         self.sendAllowed = sendAllowed
         self.consent = consent
@@ -427,7 +431,7 @@ public actor OwlScheduler {
         doc.inflight = SendGate.$consent.withValue(consentCheck) { SendGate.$current.withValue(gate) { SendGate.$sameQuiet.withValue(same) { BuiltInLoad.$intent.withValue(userAsked ? .userAsked : .automatic) {
             Task { [weak self] in
                 let result = await Self.race(provider: provider, context: context, clock: clock, timeout: timeout)
-                await self?.finish(context, result)
+                await self?.finish(context, result, userAsked: userAsked)
             }
         } } } }
         docs[id] = doc
@@ -483,9 +487,13 @@ public actor OwlScheduler {
         }
     }
 
-    private func finish(_ context: OwlContext, _ result: Answer) async {
+    private func finish(_ context: OwlContext, _ result: Answer, userAsked: Bool) async {
         let id = context.documentID
-        guard var doc = docs[id] else { onOutcome?(id, .cancelled); return }   // closed meanwhile
+        func end(_ outcome: Outcome) {
+            if userAsked { onAskedOutcome?(id, outcome) }
+            onOutcome?(id, outcome)
+        }
+        guard var doc = docs[id] else { end(.cancelled); return }   // closed meanwhile
         let current = doc.context.editGeneration == context.editGeneration
         if current { doc.inflight = nil; docs[id] = doc }
         let outcome: Outcome
@@ -499,6 +507,6 @@ public actor OwlScheduler {
         } else {
             outcome = result == .failed ? .failed : .timedOut
         }
-        onOutcome?(id, outcome)
+        end(outcome)
     }
 }

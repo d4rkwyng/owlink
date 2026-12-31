@@ -938,6 +938,16 @@ public struct FoldState: Equatable, Sendable {
         return out
     }
 
+    /// The folds a delete key at the empty caret `p` would join to the
+    /// caret's line by taking the line break between them: the one that ends
+    /// before the caret (`backward`), or the one that starts on the next line.
+    /// They open first, and nothing is deleted unseen (hunt30-15).
+    public func foldsJoinedByDelete(at p: Int, backward: Bool) -> [NSRange] {
+        let inside = backward ? p - 1 : p + 1
+        guard let h = hiddenRange(containing: inside), backward ? NSMaxRange(h) == p : h.location == inside else { return [] }
+        return folds.filter { NSLocationInRange(inside, $0) }
+    }
+
     /// Follows an edit that replaced `oldRange` with `newLength`
     /// characters. Folds after it stay, folds before it shift, and a fold
     /// the edit touches opens: inside it, across its header line's
