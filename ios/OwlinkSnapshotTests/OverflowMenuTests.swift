@@ -250,7 +250,7 @@ final class OverflowMenuTests: XCTestCase {
                     XCTAssertEqual(topGroups(editor.moreMenuItems()), want, "\(name), none collapsed")
                     XCTAssertEqual(topGroups(editor.moreMenuItems()).flatMap { $0 }.first, "Save", "\(name): Save first")
                     let bar = Array((editor.navigationItem.rightBarButtonItems ?? []).reversed())
-                    let editTitle = bar.first { $0.accessibilityIdentifier == "editor.edit" }?.title
+                    let editTitle = (bar + (layout.iPad ? [] : editor.navigationItem.pinnedTrailingGroup?.barButtonItems ?? [])).first { $0.accessibilityIdentifier == "editor.edit" }?.title
                     let historyRow = (["Undo", "Redo"] + [editTitle].compactMap { $0 }).joined(separator: " | ")
                     let sets = BarCollapse.collapseSets(bar)
                     if priorities && bar.count >= 2 {

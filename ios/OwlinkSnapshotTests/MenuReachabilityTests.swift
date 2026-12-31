@@ -266,9 +266,10 @@ final class MenuReachabilityTests: XCTestCase {
     /// pinned group, which UIKit never collapses into the ••• menu, and
     /// not among the buttons that can collapse; its representative (a
     /// narrow slide-over) has the three, by touch. On an iPhone they are
-    /// among the bar's buttons (and not pinned), but Edit / Done is pinned
-    /// alone where the bar has no priorities (before iOS 27: iOS 26
-    /// collapsed it, and a file opened read-only showed no way to edit it).
+    /// among the bar's buttons, but Edit / Done is pinned beside the eye for
+    /// a file with a preview, and alone where the bar has no priorities
+    /// (before iOS 27: iOS 26 collapsed it, and a file opened read-only
+    /// showed no way to edit it).
     func testHistoryPinnedOnIPadAndEditOnIPhonesWithoutPriorities() {
         defer { EditorViewController.barPrioritiesOverrideForTests = nil }
         for priorities in BarCollapse.priorityPaths {
@@ -289,12 +290,14 @@ final class MenuReachabilityTests: XCTestCase {
                         for t in ["Undo", "Redo"] + (readMode ? ["Edit"] : []) {
                             XCTAssertTrue(repTitles.contains(t), "\(name): \(t) not in the representative's menu")
                         }
-                    } else if !priorities {
-                        XCTAssertEqual(pinned?.barButtonItems.compactMap(\.accessibilityIdentifier) ?? [], readMode ? ["editor.edit"] : [], "\(name): Edit not pinned")
-                        XCTAssertEqual(bar.filter(want.contains), ["editor.undo", "editor.redo"], "\(name): among the buttons that collapse")
                     } else {
-                        XCTAssertNil(pinned, "\(name): pinned on an iPhone")
-                        XCTAssertEqual(bar.filter(want.contains), want, "\(name): not in the bar")
+                        XCTAssertEqual(pinned?.barButtonItems.compactMap(\.accessibilityIdentifier) ?? [],
+                                       ["editor.preview"] + (readMode ? ["editor.edit"] : []), "\(name): the eye and Edit not pinned")
+                        XCTAssertEqual(bar.filter(want.contains), ["editor.undo", "editor.redo"], "\(name): among the buttons that collapse")
+                        // Without a preview: Edit alone, where nothing else keeps it.
+                        let code = self.editor(SizeClass(name: sc.name, width: sc.width, size: sc.size, readMode: readMode, iPad: sc.iPad), "txt")
+                        XCTAssertEqual(code.navigationItem.pinnedTrailingGroup?.barButtonItems.compactMap(\.accessibilityIdentifier) ?? [],
+                                       readMode && !priorities ? ["editor.edit"] : [], "\(name): txt")
                     }
                 }
             }

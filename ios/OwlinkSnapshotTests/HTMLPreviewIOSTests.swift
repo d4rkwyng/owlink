@@ -90,27 +90,26 @@ final class HTMLPreviewIOSTests: XCTestCase {
         XCTAssertEqual(server.connections(), 0)
     }
 
-    /// On an iPhone the bar has room for two buttons: the eye is one of them
-    /// for every file with a preview (Find is in the ••• menu too), and Edit
-    /// still comes first. A file without a preview keeps Find there.
+    /// On an iPhone the eye is pinned to the bar beside Edit for every file
+    /// with a preview: UIKit then shortens a long file name instead of moving
+    /// the eye to the ••• menu ("README.md" was long enough). A file without a
+    /// preview keeps Find there.
     func testTheEyeStaysOnAnIPhonesBar() throws {
-        guard #available(iOS 27.0, *) else { throw XCTSkip("no bar priorities before iOS 27") }
-        EditorViewController.barPrioritiesOverrideForTests = true
         defer { EditorViewController.barPrioritiesOverrideForTests = nil }
-        for ext in ["html", "svg", "md", "csv", "tsv", "ics", "vcf", "eml", "txt", "swift"] {
-            let e = try editor("text", ext: ext, size: CGSize(width: 402, height: 874))
-            let items = (e.navigationItem.rightBarButtonItems ?? []) + e.navigationItem.trailingItemGroups.flatMap(\.barButtonItems)
-                + (e.navigationItem.pinnedTrailingGroup?.barButtonItems ?? [])
-            func priority(_ id: String) throws -> Int { try XCTUnwrap(items.first { $0.accessibilityIdentifier == id }, "\(ext): \(id)").visibilityPriority.rawValue }
-            let find = try priority("editor.find"), edit = try priority("editor.edit")
-            XCTAssertGreaterThan(edit, find, ext)
-            if e.document.language.language.hasPreview {
-                let eye = try priority("editor.preview")
-                XCTAssertGreaterThan(eye, find, ext)
-                XCTAssertGreaterThan(edit, eye, ext)
-            } else {
-                XCTAssertTrue(["txt", "swift"].contains(ext), ext)
-                XCTAssertFalse(items.contains { $0.accessibilityIdentifier == "editor.preview" }, ext)
+        for priorities in BarCollapse.priorityPaths {
+            EditorViewController.barPrioritiesOverrideForTests = priorities
+            for ext in ["html", "svg", "md", "csv", "tsv", "ics", "vcf", "eml", "py", "swift"] {
+                let e = try editor("text", ext: ext, size: CGSize(width: 402, height: 874)), name = "\(ext), priorities \(priorities)"
+                let pinned = (e.navigationItem.pinnedTrailingGroup?.barButtonItems ?? []).compactMap(\.accessibilityIdentifier)
+                let bar = (e.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier)
+                if e.document.language.language.hasPreview {
+                    XCTAssertEqual(pinned, ["editor.preview", "editor.edit"], name)
+                    XCTAssertFalse(bar.contains("editor.preview") || bar.contains("editor.edit"), "\(name): twice")
+                } else {
+                    XCTAssertTrue(["py", "swift"].contains(ext), name)
+                    XCTAssertFalse((pinned + bar).contains("editor.preview"), name)
+                }
+                XCTAssertTrue(bar.contains("editor.find"), name)
             }
         }
     }

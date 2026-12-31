@@ -70,7 +70,7 @@ final class MarkdownContextBarTests: XCTestCase {
             return own + view.subviews.flatMap(previewButtons)
         }
         XCTAssertEqual(previewButtons(bar).count, 0)
-        let eyes = (editor.navigationItem.rightBarButtonItems ?? []).filter { $0.accessibilityIdentifier == "editor.preview" }
+        let eyes = ((editor.navigationItem.rightBarButtonItems ?? []) + (editor.navigationItem.pinnedTrailingGroup?.barButtonItems ?? [])).filter { $0.accessibilityIdentifier == "editor.preview" }
         XCTAssertEqual(eyes.count, 1, "exactly one nav-bar eye")
         XCTAssertNotNil(editor.previewSubmenu(), "the ••• menu keeps its Preview submenu")
         XCTAssertTrue(editor.canPerformAction(#selector(EditorViewController.togglePreview), withSender: nil), "the shortcut and menu command stay")
