@@ -350,6 +350,16 @@ import Testing
         return remoteToken.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) != nil
     }
 
+    /// Whether a style context of `html` still opens a remote url( or @import string, closed or not. A browser closes
+    /// an unfinished one at the end of the context and loads it, so the last check drops such a context, which the
+    /// plain patterns (they need the closing sign) leave.
+    static func opensRemote(_ html: String) -> Bool {
+        styleContexts(of: html).contains {
+            let t = unescapeCSS(HTMLScrub.decodeCharacterReferences($0))
+            return HTMLScrub.remoteCSSStarts.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) != nil
+        }
+    }
+
     /// Every style context of `html` as `noScriptNoRemote` reads it: the first style attribute of each
     /// start tag, and each style element's body.
     static func styleContexts(of html: String) -> [String] {

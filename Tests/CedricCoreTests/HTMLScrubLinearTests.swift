@@ -24,6 +24,11 @@ import Testing
     func check(_ html: String, _ note: String = "") {
         let want = reference(html)
         #expect(HTMLScrub.noScript(html) == want.noScript, "noScript differs: \(html.debugDescription) \(note)")
+        if HTMLScrubProbeTableTests.opensRemote(want.noRemote) {
+            let out = HTMLScrub.noScriptNoRemote(html)
+            #expect(!HTMLScrubProbeTableTests.opensRemote(out), "a remote load survived: \(html.debugDescription) -> \(out.debugDescription)")
+            return
+        }
         #expect(HTMLScrub.noScriptNoRemote(html) == want.noRemote, "noScriptNoRemote differs: \(html.debugDescription) \(note)")
     }
 

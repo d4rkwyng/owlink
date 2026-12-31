@@ -2496,7 +2496,8 @@ public enum HTMLScrub {
         return false
     }
 
-    /// `css` with every CSS escape decoded. A `\` before a newline (a line continued inside a string) goes with it.
+    /// `css` with every CSS escape decoded; an escaped `(` is part of a name and opens no function, so it becomes
+    /// U+FFFD. A `\` before a newline (a line continued inside a string) goes with it.
     private static func cssUnescaped(_ css: String) -> String {
         guard css.contains("\\") else { return css }
         let u = Array(css.utf16)
@@ -2509,9 +2510,9 @@ public enum HTMLScrub {
             if isHexDigit(u[i + 1]) {
                 let digits = String(decoding: u[(i + 1)..<end].prefix(while: isHexDigit), as: UTF16.self)
                 let scalar = UInt32(digits, radix: 16).flatMap(Unicode.Scalar.init) ?? "\u{FFFD}"
-                out += String(scalar).utf16
+                out += String(scalar == "(" ? "\u{FFFD}" : scalar).utf16
             } else {
-                out.append(u[i + 1])
+                out.append(u[i + 1] == 0x28 ? 0xFFFD : u[i + 1])
             }
             i = end
         }
@@ -2566,7 +2567,7 @@ public enum HTMLScrub {
     /// `style` attribute is cut from its name through its closing quote; a
     /// dropped body is emptied. Then the whole tag is scanned once more by the
     /// no-reference rule, for text outside every value.
-    private static func neutralizeStyleChunk(_ chunk: String, name: String, foreign: Bool, pre: (String) -> String) -> String {
+    private static func neutralizeStyleChunk(_ chunk: String, name: String, foreign: Bool) -> String {
         guard name == "style" || mayHoldCSS(chunk) else { return chunk }
         let u = Array(chunk.utf16)
         func text(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
@@ -2593,7 +2594,7 @@ public enum HTMLScrub {
         }
         if name == "style", end < u.count {
             let body = text(end, u.count)
-            let kept = (foreign ? withoutMarkup(body).map(pre) : body).flatMap(neutralizeStyleContext) ?? ""
+            let kept = (foreign ? withoutMarkup(body) : body).flatMap(neutralizeStyleContext) ?? ""
             if kept != body { edits.append((end, u.count, kept)) }
         }
         var edited = chunk
@@ -2619,7 +2620,7 @@ public enum HTMLScrub {
     /// here. Nothing replaced: `html` itself comes back. The cheap check is `mayHoldCSS`.
     private static func neutralizeEscapedCSSURLs(_ html: String) -> String {
         guard mayHoldCSS(html) else { return html }
-        return mapStyleChunks(html, pre: { removeRemoteCSS($0, with: "none") })
+        return mapStyleChunks(html, pre: { $0 })
     }
 
     /// `startTags` chunks with `pre` applied, then `neutralizeStyleChunk`.
@@ -2636,7 +2637,7 @@ public enum HTMLScrub {
                 out += ns.substring(with: NSRange(location: last, length: range.location - last))
             }
             let chunk = ns.substring(with: range)
-            let cleaned = neutralizeStyleChunk(pre(chunk), name: name, foreign: range.location > foreignStart, pre: pre)
+            let cleaned = neutralizeStyleChunk(pre(chunk), name: name, foreign: range.location > foreignStart)
             if cleaned != chunk { changed = true }
             out += cleaned
             last = NSMaxRange(range)
