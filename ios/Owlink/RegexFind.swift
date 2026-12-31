@@ -25,7 +25,9 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
     /// Matches beyond this are not highlighted.
     nonisolated static let maxHighlightedMatches = 10_000
     nonisolated static let maxReplacements = 200_000
-    private static let chunk = 400
+    static let chunk = 400
+    /// Tests: called with the number of ranges handed over in one run-loop turn.
+    var delivered: ((Int) -> Void)?
     private static let replaceAllRetries = 2
 
     private weak var editor: EditorViewController?
@@ -279,6 +281,7 @@ final class RegexFind: NSObject, @preconcurrency UITextSearching {
             cursor = (end, NSMaxRange(range))
             aggregator.value.foundRange(textRange, searchString: query, document: nil)
         }
+        delivered?(i - index)
         if i >= found.count {
             aggregator.value.finishedSearching()
             return
