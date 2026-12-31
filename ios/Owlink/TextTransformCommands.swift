@@ -98,7 +98,7 @@ extension EditorViewController {
         } else if range.length == 0 {
             range = NSRange(location: 0, length: ns.length)
         } else if tool.isLineBased {
-            range = ns.lineRange(for: range)
+            range = TextTools.wholeLines(range, in: ns)
         }
         let input = ns.substring(with: range)
         let output: String

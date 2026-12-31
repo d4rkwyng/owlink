@@ -116,6 +116,15 @@ public enum TextTools {
         }
     }
 
+    /// The whole lines `range` touches, for a line tool. Only "\n" ends a line, as in `mapLines`: with
+    /// `NSString.lineRange`, a selection that ended at a soft break (U+2028, pasted from Pages, Word or a web page)
+    /// was cut there, and the line sorted to its end ran on into the words after the break (hunt31-02).
+    public static func wholeLines(_ range: NSRange, in text: NSString) -> NSRange {
+        let start = MarkdownLists.lineRange(text, at: range.location).location
+        let end = NSMaxRange(MarkdownLists.lineRange(text, at: max(range.location, NSMaxRange(range) - 1)))
+        return NSRange(location: start, length: end - start)
+    }
+
     /// Splits on "\n", transforms the lines and joins them; a trailing
     /// newline stays a trailing newline.
     static func mapLines(_ text: String, _ f: ([String]) -> [String]) -> String {

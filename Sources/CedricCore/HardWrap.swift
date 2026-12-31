@@ -20,7 +20,8 @@ import Foundation
 ///   two CJK characters, and an unbreakable token longer than the column
 ///   gets a line of its own and overflows.
 /// - Left alone, line for line: fenced code blocks (``` or ~~~), headings,
-///   table rows, link reference definitions, HTML lines, thematic breaks
+///   table rows, link reference definitions, HTML lines, a callout's first
+///   line (`> [!NOTE]`), thematic breaks
 ///   and setext underlines, YAML front matter at the very start.
 /// - A Markdown hard break (two or more spaces, or a backslash, at the end
 ///   of a line) ends that line there, as it did.
@@ -358,6 +359,12 @@ public enum HardWrap {
         // Thematic break or setext underline: 2+ of one of - * _ = (spaces between allowed).
         let compact = t.filter { $0 != " " && $0 != "\t" }
         if compact.count >= 2, let c = compact.first, "-*_=".contains(c), compact.allSatisfy({ $0 == c }) { return true }
+        // The first line of a callout, `> [!NOTE]` or `> [!tip] Title`: joined with its text it is no callout any more,
+        // or the text becomes its title (hunt31-01).
+        if quoted, t.hasPrefix("[!"), let close = t.firstIndex(of: "]") {
+            let kind = t[t.index(t.startIndex, offsetBy: 2)..<close]
+            if !kind.isEmpty, kind.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) { return true }
+        }
         // Link reference or footnote definition.
         if t.first == "[", let close = t.firstIndex(of: "]"), t.index(after: close) < t.endIndex, t[t.index(after: close)] == ":" { return true }
         // An HTML line: a tag (or comment) that ends the line.

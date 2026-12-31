@@ -24,7 +24,9 @@ Merged since the last release; ships in the next update.
 - **Transcripts (iPhone, iPad):** The same recording in two folders keeps a transcript for each, so discarding one leaves the other.
 - **Transcripts (Mac):** When a recording changes on disk, its transcript says it is of an earlier version, and a transcription that was running stops.
 - **Speaker Names:** A damaged speaker model is downloaded again, and Cancel works while the speech model downloads (iPhone, iPad).
-- **Reflow Paragraph:** A line whose only text is a backslash stays, and so do no-break spaces.
+- **Reflow Paragraph:** A line whose only text is a backslash stays, and so do no-break spaces. The first line of a callout (`> [!NOTE]`) stays on its own line.
+- **Text Tools:** Sort Lines and the other line tools no longer join two lines when the selection ends at a soft line break pasted from another program.
+- **Folder access (iPhone, iPad):** A folder you rename and open again keeps its access when you open many more folders.
 - **Conflicts (iPhone, iPad):** The copy of your unsaved text made before a conflict is settled keeps each line's own ending.
 - **Tags (Mac):** A note that starts with two byte-order marks keeps the tag on its first line.
 - **Fix Typos (iPhone, iPad):** After Change All in a long document, later corrections leave the insertion point where you are typing.
