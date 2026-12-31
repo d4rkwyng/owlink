@@ -62,16 +62,16 @@ import Testing
 
         // Short: at once.
         let short = ThreadSpy(), small = try recheck(text(10, ""), 2)
-        checker.check(script: short) { small } deliver: { got.append(($0.generation, $1)) }
+        checker.check(script: short) { small } deliver: { job, states, _ in got.append((job.generation, states)) }
         #expect(got.count == 1 && !short.calls.isEmpty && short.calls.allSatisfy { $0 })
 
         let long = ThreadSpy(), first = try recheck(text(8_000, ""), 3), last = try recheck(text(8_000, "limit = 10;\n"), 5)
         #expect((first.text as NSString).length > OwlCardChecker.inlineLimit)
-        checker.check(script: long) { first } deliver: { got.append(($0.generation, $1)) }
+        checker.check(script: long) { first } deliver: { job, states, _ in got.append((job.generation, states)) }
         #expect(got.count == 1, "the main thread goes on")
         var skipped = 0
-        checker.check(script: long) { skipped += 1; return first } deliver: { got.append(($0.generation, $1)) }
-        checker.check(script: long) { last } deliver: { got.append(($0.generation, $1)) }
+        checker.check(script: long) { skipped += 1; return first } deliver: { job, states, _ in got.append((job.generation, states)) }
+        checker.check(script: long) { last } deliver: { job, states, _ in got.append((job.generation, states)) }
         let end = Date().addingTimeInterval(20)
         while got.count < 3, Date() < end { try await Task.sleep(for: .milliseconds(5)) }
         try #require(got.count == 3)

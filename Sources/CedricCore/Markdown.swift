@@ -2202,6 +2202,9 @@ public enum HTMLScrub {
     //      way. The copy is only read, never written back, so an unrelated
     //      `&#92;` in the same tag stays as written.
     //   3. No hit: the context comes back untouched (a harmless `&#92;` stays).
+    // Last, for every style context: a function that loads a bare string
+    // (`image-set("…")`), or a remote URL no pattern saw, drops the whole CSS
+    // (`stillFetches`).
     // Other attributes are never rewritten from a decoded copy.
     //
     // No new regex. A string-aware argument plus an escape skip does not stay
@@ -2459,6 +2462,79 @@ public enum HTMLScrub {
     /// One `style` attribute value or `<style>` body, with the rule in the
     /// section comment. Returns the text to keep, or nil: drop the whole CSS.
     private static func neutralizeStyleContext(_ css: String) -> String? {
+        guard let kept = neutralizeStyleTokens(css), !stillFetches(kept) else { return nil }
+        return kept
+    }
+
+    /// The CSS functions besides `url()` that load a bare string (or a string from a variable). Matched as the end
+    /// of a name, so `-webkit-image-set(` counts.
+    private static let fetchingFunctions = ["image-set(", "image(", "cross-fade(", "src(", "filter("]
+
+    /// The last check on one style context, after every token rule: does its text, as written or with its character
+    /// references decoded, and with its CSS escapes decoded, still name a function that loads a bare string, or a
+    /// remote `url(` or `@import` the patterns can't see (a tab inside the scheme)? It fails closed: an
+    /// `image-set()` of local pictures goes too, as its string may come from a variable set somewhere else.
+    private static func stillFetches(_ css: String) -> Bool {
+        guard css.contains("(") || css.contains("&") || css.contains("@") || css.contains("\\") else { return false }
+        let decoded = decodeCharacterReferences(css)
+        return namesFetch(css) || (decoded != css && namesFetch(decoded))
+    }
+
+    private static func namesFetch(_ css: String) -> Bool {
+        let text = asciiLowercased(cssUnescaped(css))
+        if fetchingFunctions.contains(where: { text.range(of: $0, options: .literal) != nil }) { return true }
+        for opener in ["url(", "@import"] {
+            var from = text.startIndex
+            while let hit = text.range(of: opener, options: .literal, range: from..<text.endIndex) {
+                from = hit.upperBound
+                let argument = text.unicodeScalars[hit.upperBound...].drop { $0.value <= 0x20 }
+                let quoted = argument.first == "\"" || argument.first == "'"
+                if opener == "@import", !quoted { continue }
+                if isRemoteURL(quoted ? argument.dropFirst() : argument) { return true }
+            }
+        }
+        return false
+    }
+
+    /// `css` with every CSS escape decoded; an escaped `(` is part of a name and opens no function, so it becomes
+    /// U+FFFD. A `\` before a newline (a line continued inside a string) goes with it.
+    private static func cssUnescaped(_ css: String) -> String {
+        guard css.contains("\\") else { return css }
+        let u = Array(css.utf16)
+        var out: [UInt16] = []
+        out.reserveCapacity(u.count)
+        var i = 0
+        while i < u.count {
+            guard u[i] == 0x5C else { out.append(u[i]); i += 1; continue }
+            guard let end = cssEscapeEnd(u, i) else { i = skipBrokenEscape(u, i); continue }
+            if isHexDigit(u[i + 1]) {
+                let digits = String(decoding: u[(i + 1)..<end].prefix(while: isHexDigit), as: UTF16.self)
+                let scalar = UInt32(digits, radix: 16).flatMap(Unicode.Scalar.init) ?? "\u{FFFD}"
+                out += String(scalar == "(" ? "\u{FFFD}" : scalar).utf16
+            } else {
+                out.append(u[i + 1] == 0x28 ? 0xFFFD : u[i + 1])
+            }
+            i = end
+        }
+        return String(decoding: out, as: UTF16.self)
+    }
+
+    /// Markup inside a `<style>` body: a tag, an end tag, a comment, CDATA or a processing instruction.
+    private nonisolated(unsafe) static let markup = regex("<[a-z/!?]")
+
+    /// The body of a `<style>` after an `<svg` or `<math` with no markup in it, or nil: empty the body. An HTML style is raw text, but in an SVG one
+    /// a comment, CDATA or an element can hide its `</style>`, and splits the text the browser joins again. The
+    /// signs around a comment or CDATA are taken off, so their text is read as CSS and the first `</style>` ends
+    /// the body for a browser as well (CSS ignores `<!--` and `-->`). Any other markup: nil.
+    private static func withoutMarkup(_ body: String) -> String? {
+        guard body.contains("<") else { return body }
+        var s = body
+        for sign in ["<!--", "-->", "<![CDATA[", "]]>"] { s = s.replacingOccurrences(of: sign, with: "", options: .literal) }
+        return markup.firstMatch(in: s, range: NSRange(location: 0, length: (s as NSString).length)) == nil ? s : nil
+    }
+
+    /// The token rules of the section comment, for `neutralizeStyleContext`.
+    private static func neutralizeStyleTokens(_ css: String) -> String? {
         let ns = css as NSString
         let refs = characterReference.matches(in: css, range: NSRange(location: 0, length: ns.length))
         guard !refs.isEmpty else { return neutralizeEscapedCSSContext(css) }
@@ -2477,14 +2553,22 @@ public enum HTMLScrub {
         return nil
     }
 
+    /// SVG attributes whose value is CSS that can load a picture.
+    private static let cssAttributes: Set<String> = ["cursor", "fill", "stroke", "filter", "mask", "mask-image", "clip-path",
+                                                     "marker", "marker-start", "marker-mid", "marker-end"]
+
+    private static func mayHoldCSS(_ s: String) -> Bool {
+        s.contains("(") || s.contains("\\") || s.contains("&") || s.contains("/*") || s.contains("@")
+    }
+
     /// One start tag (or a `<style>` tag plus its body) with each of its CSS
     /// contexts scrubbed: every attribute value is a context of its own (only
     /// `style` is read with its references), and so is the body. A dropped
     /// `style` attribute is cut from its name through its closing quote; a
     /// dropped body is emptied. Then the whole tag is scanned once more by the
     /// no-reference rule, for text outside every value.
-    private static func neutralizeStyleChunk(_ chunk: String, name: String) -> String {
-        guard chunk.contains("\\") || chunk.contains("&") || chunk.contains("/*") else { return chunk }
+    private static func neutralizeStyleChunk(_ chunk: String, name: String, foreign: Bool) -> String {
+        guard name == "style" || mayHoldCSS(chunk) else { return chunk }
         let u = Array(chunk.utf16)
         func text(_ a: Int, _ b: Int) -> String { String(decoding: u[a..<b], as: UTF16.self) }
         var j = 2
@@ -2493,9 +2577,15 @@ public enum HTMLScrub {
         let end = scanAttributes(u, from: j) { span in
             guard span.valueEnd > span.valueStart else { return }
             let value = text(span.valueStart, span.valueEnd)
-            guard value.contains("\\") || value.contains("&") || value.contains("/*") else { return }
-            let isStyle = asciiLowercased(text(span.nameStart, span.nameEnd)) == "style"
-            let kept = isStyle ? neutralizeStyleContext(value) : neutralizeEscapedCSSContext(value)
+            guard mayHoldCSS(value) else { return }
+            let attribute = asciiLowercased(text(span.nameStart, span.nameEnd))
+            let kept: String?
+            if attribute == "style" {
+                kept = neutralizeStyleContext(value)
+            } else {
+                let plain = neutralizeEscapedCSSContext(value)
+                kept = cssAttributes.contains(attribute) && stillFetches(plain) ? nil : plain
+            }
             if let kept {
                 if kept != value { edits.append((span.valueStart, span.valueEnd, kept)) }
             } else {
@@ -2504,7 +2594,7 @@ public enum HTMLScrub {
         }
         if name == "style", end < u.count {
             let body = text(end, u.count)
-            let kept = neutralizeStyleContext(body) ?? ""
+            let kept = (foreign ? withoutMarkup(body) : body).flatMap(neutralizeStyleContext) ?? ""
             if kept != body { edits.append((end, u.count, kept)) }
         }
         var edited = chunk
@@ -2527,16 +2617,18 @@ public enum HTMLScrub {
 
     /// Each start tag and `<style>` body from `startTags(_:includingStyleBodies:)`
     /// run through `neutralizeStyleChunk`. Text outside those ranges is not CSS
-    /// here. Nothing replaced: `html` itself comes back. The cheap check is a
-    /// `\`, a `&` (a reference) or a comment.
+    /// here. Nothing replaced: `html` itself comes back. The cheap check is `mayHoldCSS`.
     private static func neutralizeEscapedCSSURLs(_ html: String) -> String {
-        guard html.contains("\\") || html.contains("&") || html.contains("/*") else { return html }
+        guard mayHoldCSS(html) else { return html }
         return mapStyleChunks(html, pre: { $0 })
     }
 
     /// `startTags` chunks with `pre` applied, then `neutralizeStyleChunk`.
     private static func mapStyleChunks(_ html: String, pre: (String) -> String) -> String {
         let ns = html as NSString
+        // From here on a `<style>` may be an SVG (or MathML) one.
+        let lowered = asciiLowercased(html) as NSString
+        let foreignStart = min(lowered.range(of: "<svg", options: .literal).location, lowered.range(of: "<math", options: .literal).location)
         var out = ""
         var last = 0
         var changed = false
@@ -2545,7 +2637,7 @@ public enum HTMLScrub {
                 out += ns.substring(with: NSRange(location: last, length: range.location - last))
             }
             let chunk = ns.substring(with: range)
-            let cleaned = neutralizeStyleChunk(pre(chunk), name: name)
+            let cleaned = neutralizeStyleChunk(pre(chunk), name: name, foreign: range.location > foreignStart)
             if cleaned != chunk { changed = true }
             out += cleaned
             last = NSMaxRange(range)
@@ -2885,9 +2977,11 @@ public enum HTMLScrub {
     /// Whether a (decoded) attribute value is a URL on the network, read as
     /// the URL parser does: spaces and controls before it, and every tab and
     /// newline in it, don't count, and a `\` is a `/`.
-    static func isRemoteURL(_ value: String) -> Bool {
+    static func isRemoteURL(_ value: String) -> Bool { isRemoteURL(value.unicodeScalars) }
+
+    static func isRemoteURL(_ value: some Sequence<Unicode.Scalar>) -> Bool {
         var start = ""
-        for c in value.unicodeScalars {
+        for c in value {
             if c == "\t" || c == "\n" || c == "\r" || (start.isEmpty && c.value <= 0x20) { continue }
             start.unicodeScalars.append(c == "\\" ? "/" : c)
             if start.utf8.count >= 6 { break }
@@ -2919,15 +3013,11 @@ public enum HTMLScrub {
     private nonisolated(unsafe) static let styleEnd = regex(#"(?i)</style(?=[\t\n\f\r />])[^>]*>"#)
 
     /// Scrub tag attributes (including SVG) and style bodies, leaving
-    /// visible text such as code samples alone. A `\` with no literal `url(`
-    /// is still scanned: an escaped function name does not match
-    /// `remoteCSSStarts`. A character reference is the same door: the
-    /// attribute has no literal `url(`, or no literal U+005C. `&` is the cheap
-    /// check; `neutralizeStyleContext` decides.
+    /// visible text such as code samples alone. Text with no `(`, `@`,
+    /// `\`, `&` or comment holds no CSS that loads (`mayHoldCSS`);
+    /// `neutralizeStyleContext` decides about the rest.
     private static func scrubPreviewCSS(_ html: String) -> String {
-        let ns = html as NSString
-        let whole = NSRange(location: 0, length: ns.length)
-        guard remoteCSSStarts.firstMatch(in: html, range: whole) != nil || html.contains("\\") || html.contains("&") || html.contains("/*") else { return html }
+        guard mayHoldCSS(html) else { return html }
         return mapStyleChunks(html, pre: { removeRemoteCSS($0, with: "none") })
     }
 

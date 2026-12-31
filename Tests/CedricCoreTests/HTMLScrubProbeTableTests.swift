@@ -11,7 +11,7 @@ import Testing
 /// - prop (GUARD): neutralised, but the output text is allowed to change (a style
 ///   attribute that holds a backslash and a character reference is dropped whole).
 /// - left (GUARD): not a url token in CSS (`url\28 `, `\75rl (`, `u/**/rl(`): left alone.
-/// - gap (GUARD): a bare-string function. Known gap, rows css-gap-b/e; pinned unchanged.
+/// - string: a function that loads a bare string (`image-set("…")`). The whole context goes.
 @Suite struct HTMLScrubProbeTableTests {
     struct Row: Sendable, CustomTestStringConvertible {
         let label: String, input: String, nr: String, kl: String
@@ -132,7 +132,7 @@ import Testing
         Row("&bsol no semi [attr]", "<p style=\"background:&bsol75rl(http://evil.test/x)\">t</p>", "<p style=\"background:&bsol75rl(http://evil.test/x)\">t</p>", "<p style=\"background:&bsol75rl(http://evil.test/x)\">t</p>"),
         Row("double encode &amp;#92; [attr]", "<p style=\"background:&amp;#92;75rl(http://evil.test/x)\">t</p>", "<p style=\"background:&amp;#92;75rl(http://evil.test/x)\">t</p>", "<p style=\"background:&amp;#92;75rl(http://evil.test/x)\">t</p>"),
     ]
-    static let gapRows: [Row] = [
+    static let stringRows: [Row] = [
         Row("image-set str [attr]", "<p style=\"\\61;background:image-set(\"http://evil.test/x\" 1x)\">t</p>", "<p style=\"\\61;background:image-set(\"http://evil.test/x\" 1x)\">t</p>", "<p style=\"\\61;background:image-set(\"http://evil.test/x\" 1x)\">t</p>"),
         Row("image-set str [body]", "<style>p{\\61;background:image-set(\"http://evil.test/x\" 1x)}</style>", "<style>p{\\61;background:image-set(\"http://evil.test/x\" 1x)}</style>", "<style>p{\\61;background:image-set(\"http://evil.test/x\" 1x)}</style>"),
         Row("-webkit-image-set str [attr]", "<p style=\"\\61;background:-webkit-image-set(\"http://evil.test/x\" 1x)\">t</p>", "<p style=\"\\61;background:-webkit-image-set(\"http://evil.test/x\" 1x)\">t</p>", "<p style=\"\\61;background:-webkit-image-set(\"http://evil.test/x\" 1x)\">t</p>"),
@@ -185,11 +185,13 @@ import Testing
         #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(row.input) == row.input)
     }
 
-    @Test(arguments: HTMLScrubProbeTableTests.gapRows)
-    func probeKnownGap_GUARD(row: Row) {
-        // css-gap-b / css-gap-e: bare-string functions. Out of scope here; pinned so a change shows.
-        #expect(HTMLScrub.noScriptNoRemote(row.input) == row.nr)
-        #expect(HTMLScrub.noScriptNoRemoteKeepingLinks(row.input) == row.kl)
+    @Test(arguments: HTMLScrubProbeTableTests.stringRows)
+    func bareStringFunctionsGo_FIX(row: Row) {
+        for (name, out) in Self.both(row.input) {
+            #expect(!out.contains("style=") && !out.contains("{"), "\(name): \(out.debugDescription)")
+            if row.input.hasPrefix("<style>") { #expect(out == "<style></style>", "\(name): \(out.debugDescription)") }
+            if let t = Self.tail(row.input) { #expect(out.hasSuffix(t), "\(name): \(out.debugDescription)") }
+        }
     }
 
     /// Finding 4 rows from the probes: no host, no url-like token, and the quotes still pair up.
@@ -346,6 +348,16 @@ import Testing
     static func remoteSurvives(inCSS css: String) -> Bool {
         let t = unescapeCSS(HTMLScrub.decodeCharacterReferences(css))
         return remoteToken.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) != nil
+    }
+
+    /// Whether a style context of `html` still opens a remote url( or @import string, closed or not. A browser closes
+    /// an unfinished one at the end of the context and loads it, so the last check drops such a context, which the
+    /// plain patterns (they need the closing sign) leave.
+    static func opensRemote(_ html: String) -> Bool {
+        styleContexts(of: html).contains {
+            let t = unescapeCSS(HTMLScrub.decodeCharacterReferences($0))
+            return HTMLScrub.remoteCSSStarts.firstMatch(in: t, range: NSRange(location: 0, length: (t as NSString).length)) != nil
+        }
     }
 
     /// Every style context of `html` as `noScriptNoRemote` reads it: the first style attribute of each

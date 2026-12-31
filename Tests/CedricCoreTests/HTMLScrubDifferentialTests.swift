@@ -194,6 +194,12 @@ import Testing
             }
             let want = old(input)
             if want != input { t.changed += 1 }
+            if name == "noScriptNoRemote", HTMLScrubProbeTableTests.opensRemote(want) {
+                let out = new(input)
+                if HTMLScrubProbeTableTests.opensRemote(out) { t.propertyFailures.append("\(input.debugDescription) -> \(out.debugDescription)") }
+                t.propertyChecked += 1
+                continue
+            }
             t.add(judge(new: new(input), old: want), input, name)
         }
     }

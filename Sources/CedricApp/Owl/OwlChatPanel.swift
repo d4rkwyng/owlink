@@ -1775,10 +1775,11 @@ final class OwlChatPanel: NSObject, NSWindowDelegate, NSTextFieldDelegate, NSTex
             return OwlCardRecheck(proposals: self.cards.map(\.proposal), text: NSString(string: tab.textView.string) as String,
                                   generation: tab.doc.changeCount, language: tab.doc.language.rawValue,
                                   fileName: tab.doc.fileURL?.lastPathComponent)
-        } deliver: { [weak self] job, states in
+        } deliver: { [weak self] job, states, followed in
             // Typed again, a card gone, another language: each of those checks the cards itself.
             guard let self, let tab = self.tab, tab.doc.changeCount == job.generation, tab.doc.language.rawValue == job.language,
                   self.cards.map(\.proposal) == job.proposals, !self.documentIsReadOnly else { return }
+            for (card, p) in zip(self.cards, followed) { card.follow(p) }
             self.show(states, in: tab)
         }
     }

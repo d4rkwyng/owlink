@@ -192,6 +192,23 @@ let storeModes: [StoreMode] = ImageStore.containmentEnforced ? [.kernel, .fallba
         #expect(throws: ImageStore.Failure.destinationChanged) { _ = try store.link(for: "n.png") }
     }
 
+    /// FIX (imagestore-fallback-01): moved out between the last check and the rename. The rename follows the held
+    /// folder, so the file lands outside: it is taken back, and another file there is left alone.
+    @Test(arguments: storeModes) func anImagesFolderMovedOutJustBeforeTheRenameKeepsNothing(mode: StoreMode) throws {
+        use(mode)
+        defer { ImageStore.forceFallback = false; ImageStore.afterVerify = nil }
+        let (d, doc, outside) = try layout()
+        defer { try? fm.removeItem(at: d) }
+        let images = doc.appendingPathComponent("images"), moved = outside.appendingPathComponent("moved")
+        let store = try ImageStore.open(in: doc)
+        #expect(store.kernel == (mode == .kernel), "opened in \(mode)")
+        #expect(try store.write(Data([1]), name: "first.png") == "first.png")
+        ImageStore.afterVerify = { try? FileManager.default.moveItem(at: images, to: moved) }
+        #expect(throws: ImageStore.Failure.destinationChanged) { _ = try store.write(Data([2]), name: "second.png") }
+        #expect(listing(moved) == ["first.png"], "the move happened, and only the earlier file is there")
+        #expect(listing(doc).isEmpty)
+    }
+
     /// Where the kernel can't keep the open and the rename beneath the
     /// document's folder (macOS 15), the folder-by-folder fallback copies
     /// into a plain "images", missing (made) or already there, with the

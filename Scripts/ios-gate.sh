@@ -53,10 +53,20 @@ BOOTED_LIST=$RUN.booted
 note_booted() { echo "$1" >> "$BOOTED_LIST"; }
 shutdown_booted() {
     [ -f "$BOOTED_LIST" ] || return 0
-    sort -u "$BOOTED_LIST" | while read -r u; do
-        [ -n "$u" ] && xcrun simctl shutdown "$u" > /dev/null 2>&1
+    local left=""
+    for u in $(sort -u "$BOOTED_LIST"); do
+        xcrun simctl shutdown "$u" > /dev/null 2>&1 && continue
+        # Already shut down is fine; one still booted stays in the list.
+        xcrun simctl list devices booted 2>/dev/null | grep -qF "$u" && left="$left$u
+"
     done
-    rm -f "$BOOTED_LIST"
+    if [ -n "$left" ]; then
+        printf '%s' "$left" > "$BOOTED_LIST"
+        echo "WARNING: still booted, shut down by hand (list: $BOOTED_LIST):" >&2
+        printf '%s' "$left" >&2
+    else
+        rm -f "$BOOTED_LIST"
+    fi
 }
 trap shutdown_booted EXIT
 SHOTS=${GATE_SHOTS:-$HOME/Orchestrator/scratch/owlink-ios-gate/shots}

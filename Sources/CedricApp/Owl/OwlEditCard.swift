@@ -9,7 +9,9 @@ import CedricCore
 /// The panel does the applying (`OwlChatPanel.apply(_:)`).
 @MainActor
 final class OwlEditCard: NSStackView {
-    let proposal: OwlEditProposal
+    private(set) var proposal: OwlEditProposal
+    /// The same proposal, its selection found where it is after an edit (`OwlEditProposal.following`).
+    func follow(_ p: OwlEditProposal) { proposal = p }
     let titleLabel = NSTextField(labelWithString: "")
     /// "Proposed, not applied": the app says so, whatever the model wrote.
     /// The card goes on Apply, and the transcript says "Applied."

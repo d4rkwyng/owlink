@@ -506,7 +506,7 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// only inside where that text is now (never elsewhere); nil for the other scopes.
     public var scopeText: String?
     public var scopeRange: NSRange?
-    /// Hashes of the text before and after `scopeRange` when it was proposed: the selected text found again after an
+    /// Hashes of the text before and after `scopeRange` when it was proposed (or last followed, `following`): the selected text found again after an
     /// edit counts only where it moved with everything above it (typing below) or below it (typing above), never a
     /// copy of it elsewhere when the selection itself was edited (`textHits`).
     public var scopeHead: Int?
@@ -766,12 +766,32 @@ public struct OwlEditProposal: Sendable, Equatable {
     /// everything after it unchanged (typing above it). A copy elsewhere, after the selection itself was edited, is
     /// never taken for it: that is stale.
     public func textHits(in text: NSString, generation: Int) -> [NSRange] {
-        guard let scopeText, let scopeRange else {
+        guard scopeText != nil, scopeRange != nil else {
             return checkingBoundaries(Self.occurrences(of: original, in: text), in: text)
         }
+        guard let window = scopeNow(in: text, generation: generation) else { return [] }
+        let inside = text.substring(with: window) as NSString
+        let hits = Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
+        return checkingBoundaries(hits, in: text)
+    }
+
+    /// This proposal with its selection remembered where it is in `text` now, and with the text around it as it is
+    /// now. Kept after each pause in typing, so an edit above the selection and a later one below it are each
+    /// followed; compared with the text as it was at first, both sides would have changed (astra-788). The proposal
+    /// itself when it isn't confined to a selection, or the selection can't be told.
+    public func following(text: NSString, generation: Int) -> OwlEditProposal {
+        guard generation != self.generation, let now = scopeNow(in: text, generation: generation) else { return self }
+        var p = self
+        p.confine(to: now, in: text)
+        return p
+    }
+
+    /// Where the selection the proposal is confined to is in `text`; nil when that can't be told.
+    private func scopeNow(in text: NSString, generation: Int) -> NSRange? {
+        guard let scopeText, let scopeRange else { return nil }
         var window = scopeRange
         if generation != self.generation || NSMaxRange(scopeRange) > text.length || text.substring(with: scopeRange) != scopeText {
-            guard let scopeHead, let scopeTail, let scopeTailLength else { return [] }
+            guard let scopeHead, let scopeTail, let scopeTailLength else { return nil }
             // The place the selection has if only text below it changed, and if only text above it did. The selected
             // text may be elsewhere too (a lone `}`): these two places are the only ones looked at (astra-788).
             func at(_ location: Int) -> NSRange? {
@@ -792,12 +812,10 @@ public struct OwlEditProposal: Sendable, Equatable {
             // document is byte-identical either way, the edit lands at the selection's old position, and the user sees
             // the diff card before Apply.
             // Both, in two places: a copy was put in beside it, and nothing says which is which.
-            guard let w = below ?? above, above == nil || above == w else { return [] }
+            guard let w = below ?? above, above == nil || above == w else { return nil }
             window = w
         }
-        let inside = text.substring(with: window) as NSString
-        let hits = Self.occurrences(of: original, in: inside).map { NSRange(location: $0.location + window.location, length: $0.length) }
-        return checkingBoundaries(hits, in: text)
+        return window
     }
 
     private static func insideWord(at offset: Int, in text: NSString) -> Bool {
