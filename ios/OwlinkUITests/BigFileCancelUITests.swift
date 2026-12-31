@@ -21,11 +21,12 @@ final class BigFileCancelUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ name: String, paced: Bool, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes) -> XCUIApplication {
+    private func launch(_ name: String, paced: Bool, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes,
+                        paceMs: Int? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         var args = ["-OwlinkOpen", name, "-OwlinkResetSettings"]
         if make { args += ["-OwlinkMakeBigFile", "\(megabytes)"] }
-        if paced { args += ["-OwlinkOpenPaceMs", megabytes < 100 ? "2000" : "250"] }
+        if paced { args += ["-OwlinkOpenPaceMs", "\(paceMs ?? (megabytes < 100 ? 2000 : 250))"] }
         app.launchArguments = args
         app.launch()
         return app
@@ -97,8 +98,9 @@ final class BigFileCancelUITests: XCTestCase {
     }
 
     /// Launches paced, waits for the notice, returns the file's snapshot taken before it.
-    private func openToTheNotice(_ name: String, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes) throws -> (XCUIApplication, URL, Snapshot) {
-        let app = launch(name, paced: true, make: make, megabytes: megabytes)
+    private func openToTheNotice(_ name: String, make: Bool, megabytes: Int = BigFileCancelUITests.megabytes,
+                                 paceMs: Int? = nil) throws -> (XCUIApplication, URL, Snapshot) {
+        let app = launch(name, paced: true, make: make, megabytes: megabytes, paceMs: paceMs)
         let minBytes = megabytes * 1_000_000
         let url = try documentsFile(name, waitForSize: make, minBytes: minBytes)
         let before = try snapshot(url)
@@ -209,7 +211,9 @@ final class BigFileCancelUITests: XCTestCase {
 
     func testFlow4BackgroundMidReadThenCancelLeavesTheFileUntouched() throws {
         let name = "bigcancel-4-\(UUID().uuidString.prefix(8)).txt"
-        let (app, url, before) = try openToTheNotice(name, make: true)
+        // The read must outlast the trip to the Home Screen on a busy Mac: once it is over, the text fills
+        // the editor for minutes and no question about the screen is answered.
+        let (app, url, before) = try openToTheNotice(name, make: true, paceMs: 1000)
         note("flow4 BEFORE \(before)")
         XCTAssertTrue(app.buttons["openProgress.cancel"].waitForExistence(timeout: 30))
         // Home while the read is still going, then back, then Cancel.
