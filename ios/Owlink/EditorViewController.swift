@@ -123,6 +123,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     let owl = EditorOwl()
     let hintBar = OwlHintBar()
     let statusBar = UIView()
+    private let statusRow = UIStackView()
     let statusLabel = UILabel()
     private let wordsButton = UIButton(type: .system)
     private var wordsTimer: Timer?
@@ -166,8 +167,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     private var toolStatesCache: (generation: Int, selection: NSRange, explain: Bool, decode: Bool)?
     private weak var statisticsSheet: StatisticsViewController?
     private var statisticsTimer: Timer?
-    private let languageButton = UIButton(type: .system)
-    private let formatButton = UIButton(type: .system)
+    let languageButton = UIButton(type: .system)
+    let formatButton = UIButton(type: .system)
     /// In the bar that rides on the keyboard, only while it is up.
     let hideKeyboardButton = UIButton(type: .system)
     let split = UIStackView()
@@ -528,7 +529,8 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
         ])
         let spacer = UIView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [languageButton, formatButton, spacer, wordsButton, statusLabel, hideKeyboardButton])
+        let row = statusRow
+        for v in [languageButton, formatButton, spacer, wordsButton, statusLabel, hideKeyboardButton] { row.addArrangedSubview(v) }
         row.spacing = 10
         row.setCustomSpacing(0, after: spacer)
         row.alignment = .center
@@ -612,6 +614,7 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateStatusBarPin()
+        updateStatusRowSpacing()
         updateWordsVisibility()
         updateSplit()
         updateAskPanelWidth()
@@ -1707,6 +1710,16 @@ final class EditorViewController: UIViewController, UITextViewDelegate, UIGestur
 
     deinit {
         dailyTimer?.invalidate()
+    }
+
+    /// The narrowest iPad window (320 points, SceneDelegate's minimum) leaves too little room beside the window's handle
+    /// for the language, the encoding and the caret's line: the space around them gives way first.
+    private func updateStatusRowSpacing() {
+        guard statusBar.directionalLayoutMargins.trailing > 24 else { return }
+        let narrow = view.bounds.width < 360
+        guard statusRow.spacing != (narrow ? 6 : 10) else { return }
+        statusRow.spacing = narrow ? 6 : 10
+        statusBar.directionalLayoutMargins.leading = narrow ? 16 : 24
     }
 
     private func updateWordsVisibility() {
